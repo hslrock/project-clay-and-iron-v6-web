@@ -1,58 +1,28 @@
 import { Lang } from '../i18n';
-import { ITEMS } from '../data/items';
+import { ARTIFACT_IDS } from '../data/items';
 import { TECH_NODES, getTechById } from '../data/techTree';
 import { BUILDINGS, StationType } from '../data/buildings';
 
 export type SeasonId = 'spring' | 'summer' | 'autumn' | 'winter';
-export type WeatherId = 'clear' | 'rain' | 'after_rain' | 'frost';
+export type IslandId = 'riverbank' | 'tundra';
+export type TimeOfDayMode = 'auto' | 'day' | 'dusk' | 'night';
+export type OutfitId = 'tunic' | 'poncho' | 'straw' | 'parka' | 'shell';
 
 export interface PlacedBuilding {
   id: string;
   type: StationType;
   tx: number;
   tz: number;
+  rot: 0 | 1 | 2 | 3; // 90-degree increments for camp decorating!
 }
 
-export interface RettingJob {
+export interface RipeningJob {
   startedAtMs: number;
-  /** 12 hours real-time to reach 80% optimal; >15 hours (>100%) rots! */
-  durationOptimalMs: number;
-  scraped: boolean;
-  sTwisted: boolean;
-  zPlied: boolean;
-}
-
-export interface KilnJob {
-  clayType: 'fine' | 'sandy';
-  temperAdded: boolean;
-  burnished: boolean;
-  dryingStartedAtMs: number;
-  /** 12 hours real-time to drop moisture from 100% to <=12% */
-  firingTempC: number;
-  firingState: 'prep' | 'drying' | 'firing' | 'done';
-}
-
-export interface CharcoalJob {
-  startedAtMs: number;
-  /** 12h carbonize + 6h cool = 18h total */
-  phase: 'sealed' | 'cooling' | 'ready';
-}
-
-export interface FurnaceState {
-  tempC: number;
-  coReducing: boolean;
-  copperBrittleness: number; // 0-100; hammering raises it, >85 cracks unless annealed
-  copperProgress: number; // 0-100
-}
-
-export interface CellarState {
-  wallsCharred: boolean;
-  storedMeals: number;
-  claySealed: boolean;
+  durationMs: number;
 }
 
 export interface TechProgress {
-  progress: number; // 0..100
+  insight: number; // accumulated ⚡ up to node.insightCost
   eurekaTriggered: boolean;
   completed: boolean;
 }
@@ -64,30 +34,29 @@ export interface GameState {
   sfxVolume: number;
   worldStartMs: number;
   timeOffsetMs: number;
-  lastActiveMs: number;
-  weather: WeatherId;
+  lastInsightSyncMs: number;
+  timeOfDayMode: TimeOfDayMode;
 
-  // Vitals (offline-safe: never kills player while closed)
-  hp: number;
-  warmth: number;
-  food: number;
-  water: number;
-
-  inventory: Record<string, number>;
-  buildings: PlacedBuilding[];
+  activeIsland: IslandId;
+  islands: Record<IslandId, PlacedBuilding[]>;
   hearthLit: boolean;
+
+  outfit: OutfitId;
+  inventory: Record<string, number>;
+  craftedArtifacts: string[];
 
   activeTechId: string | null;
   techs: Record<string, TechProgress>;
 
-  retting: RettingJob | null;
-  kiln: KilnJob | null;
-  charcoal: CharcoalJob | null;
-  furnace: FurnaceState;
-  cellar: CellarState;
+  // 4 Stress-Free Real-Time Ripening Processes (cap at 100%, NEVER rot or explode!)
+  retting: RipeningJob | null; // 2h
+  tarJob: RipeningJob | null; // 2h
+  hideJob: RipeningJob | null; // 3h
+  boilJob: RipeningJob | null; // 1h
+  mealBoostUntilMs: number; // Warm acorn porridge grants +1⚡/h for 2 hours!
 }
 
-const STORAGE_KEY = 'ci_v6_save_v1';
+const STORAGE_KEY = 'ci_v6_cozy_save_v2';
 export const MS_PER_HOUR = 3600 * 1000;
 export const MS_PER_DAY = 24 * MS_PER_HOUR;
 export const DAYS_PER_SEASON = 7;
@@ -95,125 +64,42 @@ export const DAYS_PER_SEASON = 7;
 export function createInitialState(nowMs: number = Date.now()): GameState {
   const techs: Record<string, TechProgress> = {};
   for (const node of TECH_NODES) {
-    techs[node.id] = { progress: 0, eurekaTriggered: false, completed: false };
+    techs[node.id] = { insight: 0, eurekaTriggered: false, completed: false };
   }
   return {
-    version: 1,
+    version: 2,
     lang: 'ko',
     masterVolume: 70,
     sfxVolume: 80,
     worldStartMs: nowMs,
     timeOffsetMs: 0,
-    lastActiveMs: nowMs,
-    weather: 'clear',
+    lastInsightSyncMs: nowMs,
+    timeOfDayMode: 'day',
 
-    hp: 100,
-    warmth: 78,
-    food: 82,
-    water: 85,
-
-    // Day 1 empty start: barehanded pioneer, zero buildings, zero stockpiles!
-    inventory: {},
-    buildings: [],
+    activeIsland: 'riverbank',
+    islands: {
+      riverbank: [],
+      tundra: [],
+    },
     hearthLit: false,
 
-    activeTechId: 'lithic_percussion',
+    outfit: 'tunic',
+    inventory: {},
+    craftedArtifacts: [],
+
+    activeTechId: 'oldowan_knapping',
     techs,
 
     retting: null,
-    kiln: null,
-    charcoal: null,
-    furnace: {
-      tempC: 25,
-      coReducing: false,
-      copperBrittleness: 0,
-      copperProgress: 0,
-    },
-    cellar: {
-      wallsCharred: false,
-      storedMeals: 0,
-      claySealed: false,
-    },
+    tarJob: null,
+    hideJob: null,
+    boilJob: null,
+    mealBoostUntilMs: 0,
   };
 }
 
-/** Deterministic Stage 2 homestead preset used only by ?preset=homestead showcase links. */
-export function createShowcaseHomesteadState(nowMs: number = Date.now()): GameState {
-  const s = createInitialState(nowMs);
-  s.timeOffsetMs = 4 * MS_PER_DAY;
-  s.hearthLit = true;
-  s.hp = 100;
-  s.warmth = 94;
-  s.food = 90;
-  s.water = 92;
-
-  const completedTechs = [
-    'lithic_percussion',
-    'pyrite_fire',
-    'stone_boiling',
-    'bast_retting',
-    'compound_pitch',
-    'sand_heat_treat',
-    'wet_grinding',
-    'pit_kiln_pottery',
-    'anaerobic_pit',
-    'charcoal_clamp',
-  ];
-  for (const id of completedTechs) {
-    s.techs[id] = { progress: 100, eurekaTriggered: true, completed: true };
-  }
-  s.techs.copper_smelt = { progress: 50, eurekaTriggered: true, completed: false };
-  s.activeTechId = 'copper_smelt';
-
-  s.inventory = {
-    flint_raw: 2,
-    flint_heated: 2,
-    quartzite: 3,
-    pyrite: 1,
-    clay_fine: 3,
-    sand: 3,
-    sandstone: 1,
-    sticks: 4,
-    hardwood_log: 4,
-    bast_raw: 2,
-    bast_cordage: 3,
-    pine_resin: 2,
-    compound_pitch: 2,
-    clay_pot: 2,
-    charcoal: 4,
-    malachite: 2,
-    acorn_mush: 3,
-    flint_scraper: 1,
-    reed_basket: 1,
-    ground_stone_axe: 1,
-  };
-
-  s.buildings = [
-    { id: 'pit_house_1', type: 'pit_house', tx: 8, tz: 2 },
-    { id: 'hearth_1', type: 'hearth', tx: 6, tz: 4 },
-    { id: 'workbench_1', type: 'workbench', tx: 10, tz: 4 },
-    { id: 'pit_kiln_1', type: 'pit_kiln', tx: 12, tz: 4 },
-    { id: 'retting_pool_1', type: 'retting_pool', tx: 7, tz: 10 },
-    { id: 'root_cellar_1', type: 'root_cellar', tx: 4, tz: 13 },
-    { id: 'copper_furnace_1', type: 'copper_furnace', tx: 9, tz: 14 },
-  ];
-
-  const simNow = nowMs + s.timeOffsetMs;
-  const durationOptimalMs = 12 * MS_PER_HOUR;
-  s.retting = {
-    startedAtMs: simNow - Math.round(durationOptimalMs * (78 / 85)),
-    durationOptimalMs,
-    scraped: false,
-    sTwisted: false,
-    zPlied: false,
-  };
-  s.cellar = {
-    wallsCharred: true,
-    storedMeals: 4,
-    claySealed: true,
-  };
-
-  return s;
+export function getActiveBuildings(state: GameState): PlacedBuilding[] {
+  return state.islands[state.activeIsland] ?? [];
 }
 
 export function getSimNowMs(state: GameState, realNowMs: number = Date.now()): number {
@@ -225,39 +111,66 @@ export function getCalendar(state: GameState, realNowMs: number = Date.now()): {
   season: SeasonId;
   seasonDay: number;
   hour: number;
+  effectiveTod: 'day' | 'dusk' | 'night';
 } {
-  const elapsedMs = Math.max(0, getSimNowMs(state, realNowMs) - state.worldStartMs);
-  const totalDaysFloat = elapsedMs / MS_PER_DAY;
-  const totalDay = Math.floor(totalDaysFloat) + 1;
+  const simNow = getSimNowMs(state, realNowMs);
+  const elapsedMs = Math.max(0, simNow - state.worldStartMs);
+  const totalDay = Math.floor(elapsedMs / MS_PER_DAY) + 1;
   const seasonIdx = Math.floor((totalDay - 1) / DAYS_PER_SEASON) % 4;
   const seasons: SeasonId[] = ['spring', 'summer', 'autumn', 'winter'];
   const seasonDay = ((totalDay - 1) % DAYS_PER_SEASON) + 1;
-  const hour = (8 + Math.floor((elapsedMs % MS_PER_DAY) / MS_PER_HOUR)) % 24;
-  return { totalDay, season: seasons[seasonIdx], seasonDay, hour };
+  const hour = (10 + Math.floor((elapsedMs % MS_PER_DAY) / MS_PER_HOUR)) % 24;
+  let effectiveTod: 'day' | 'dusk' | 'night' = 'day';
+  if (state.timeOfDayMode !== 'auto') {
+    effectiveTod = state.timeOfDayMode;
+  } else if (hour >= 17 && hour <= 19) {
+    effectiveTod = 'dusk';
+  } else if (hour >= 20 || hour <= 5) {
+    effectiveTod = 'night';
+  }
+  return { totalDay, season: seasons[seasonIdx], seasonDay, hour, effectiveTod };
 }
 
-export function getPioneerStage(state: GameState): 0 | 1 | 2 | 3 {
-  if (state.techs.copper_smelt?.completed || (state.inventory.copper_axe ?? 0) > 0) return 3;
-  if (state.techs.pit_kiln_pottery?.completed || state.techs.wet_grinding?.completed) return 2;
-  if (state.techs.lithic_percussion?.completed || (state.inventory.flint_scraper ?? 0) > 0) return 1;
-  return 0;
-}
-
-export function getCarryCapacityKg(state: GameState): number {
-  if ((state.inventory.reed_basket ?? 0) > 0) return 12;
-  return 4;
-}
-
-export function getCurrentWeightKg(state: GameState): number {
-  let sum = 0;
-  for (const [id, qty] of Object.entries(state.inventory)) {
-    if (qty <= 0) continue;
-    const item = ITEMS[id];
-    if (item && item.category !== 'tool') {
-      sum += item.weightKg * qty;
+/** Total Camp Insight per hour (⚡/h): 2 base + placed stations/decor bonuses + warm porridge boost. */
+export function getInsightPerHour(state: GameState, realNowMs: number = Date.now()): number {
+  let total = 2;
+  const seenBonusTypes = new Set<StationType>();
+  for (const b of getActiveBuildings(state)) {
+    const def = BUILDINGS[b.type];
+    if (!def || def.insightBonus <= 0) continue;
+    // Cap oil_lamp bonus at +2 so spamming lamps stays balanced while rewarding placement
+    if (b.type === 'oil_lamp') {
+      const lampCount = getActiveBuildings(state).filter((x) => x.type === 'oil_lamp').length;
+      if (!seenBonusTypes.has('oil_lamp')) {
+        total += Math.min(2, lampCount);
+        seenBonusTypes.add('oil_lamp');
+      }
+    } else if (!seenBonusTypes.has(b.type)) {
+      total += def.insightBonus;
+      seenBonusTypes.add(b.type);
     }
   }
-  return Math.round(sum * 10) / 10;
+  if (state.mealBoostUntilMs > getSimNowMs(state, realNowMs)) {
+    total += 1;
+  }
+  return total;
+}
+
+export function getBagSlotCapacity(state: GameState): number {
+  return (state.inventory.reed_basket ?? 0) > 0 ? 8 : 4;
+}
+
+export function getUnlockedOutfits(state: GameState): OutfitId[] {
+  const list: OutfitId[] = ['tunic'];
+  if (state.techs.acheulean_handaxe?.completed || state.craftedArtifacts.length >= 1) list.push('poncho');
+  if (state.techs.bast_retting?.completed || (state.inventory.reed_basket ?? 0) > 0) list.push('straw');
+  if (state.techs.eyed_needle_parka?.completed || state.craftedArtifacts.includes('eyed_needle')) list.push('parka');
+  if (state.techs.ochre_tally_art?.completed || state.craftedArtifacts.length >= 4) list.push('shell');
+  return list;
+}
+
+export function isTundraUnlocked(state: GameState): boolean {
+  return Boolean(state.techs.ochre_tally_art?.completed || state.craftedArtifacts.length >= 3);
 }
 
 export function hasItems(state: GameState, cost: Record<string, number>): boolean {
@@ -279,6 +192,9 @@ export function consumeItems(state: GameState, cost: Record<string, number>): bo
 export function addItem(state: GameState, id: string, qty: number): void {
   if (qty <= 0) return;
   state.inventory[id] = (state.inventory[id] ?? 0) + qty;
+  if ((ARTIFACT_IDS as readonly string[]).includes(id) && !state.craftedArtifacts.includes(id)) {
+    state.craftedArtifacts.push(id);
+  }
 }
 
 export function isTechUnlockedPrereqs(state: GameState, techId: string): boolean {
@@ -287,107 +203,260 @@ export function isTechUnlockedPrereqs(state: GameState, techId: string): boolean
   return node.prereqs.every((p) => state.techs[p]?.completed);
 }
 
-/** Triggers +50% Eureka boost for a tech if not already triggered; auto-completes at >=100%. */
-export function triggerEureka(state: GameState, techId: string): { triggered: boolean; completedNow: boolean } {
+export function getTechPercent(state: GameState, techId: string): number {
+  const node = getTechById(techId);
   const prog = state.techs[techId];
-  if (!prog || prog.eurekaTriggered) return { triggered: false, completedNow: false };
+  if (!node || !prog) return 0;
+  if (prog.completed) return 100;
+  return Math.min(99, Math.floor((prog.insight / node.insightCost) * 100));
+}
+
+export function getTechRemainingHours(state: GameState, techId: string, realNowMs: number = Date.now()): number {
+  const node = getTechById(techId);
+  const prog = state.techs[techId];
+  if (!node || !prog || prog.completed) return 0;
+  const rem = Math.max(0, node.insightCost - prog.insight);
+  const rate = Math.max(1, getInsightPerHour(state, realNowMs));
+  return rem / rate;
+}
+
+/** Syncs real-time Camp Insight auto-research onto the currently selected activeTechId! */
+export function syncInsightResearch(state: GameState, realNowMs: number = Date.now()): string[] {
+  const simNow = getSimNowMs(state, realNowMs);
+  const dtMs = Math.max(0, simNow - state.lastInsightSyncMs);
+  state.lastInsightSyncMs = simNow;
+
+  const completedNow: string[] = [];
+  if (dtMs <= 0 || !state.activeTechId) return completedNow;
+
+  const node = getTechById(state.activeTechId);
+  const prog = state.techs[state.activeTechId];
+  if (!node || !prog || prog.completed || !isTechUnlockedPrereqs(state, node.id)) return completedNow;
+
+  const gained = (dtMs / MS_PER_HOUR) * getInsightPerHour(state, realNowMs);
+  prog.insight = Math.min(node.insightCost, prog.insight + gained);
+  if (prog.insight >= node.insightCost) {
+    prog.completed = true;
+    completedNow.push(node.id);
+    // Auto-select next available tech for smooth flow
+    const next = TECH_NODES.find((n) => !state.techs[n.id]?.completed && isTechUnlockedPrereqs(state, n.id));
+    state.activeTechId = next ? next.id : null;
+  }
+  return completedNow;
+}
+
+/** Triggers +50% Eureka boost for a tech once when its real archaeological condition is satisfied. */
+export function triggerEureka(state: GameState, techId: string): { triggered: boolean; completedNow: boolean } {
+  const node = getTechById(techId);
+  const prog = state.techs[techId];
+  if (!node || !prog || prog.eurekaTriggered) return { triggered: false, completedNow: false };
   prog.eurekaTriggered = true;
-  prog.progress = Math.min(100, prog.progress + 50);
+  prog.insight = Math.min(node.insightCost, prog.insight + node.insightCost * 0.5);
   let completedNow = false;
-  if (prog.progress >= 100 && isTechUnlockedPrereqs(state, techId) && !prog.completed) {
+  if (prog.insight >= node.insightCost && isTechUnlockedPrereqs(state, techId) && !prog.completed) {
     prog.completed = true;
     completedNow = true;
+    if (state.activeTechId === techId) {
+      const next = TECH_NODES.find((n) => !state.techs[n.id]?.completed && isTechUnlockedPrereqs(state, n.id));
+      state.activeTechId = next ? next.id : null;
+    }
   }
   return { triggered: true, completedNow };
 }
 
-export function advanceResearch(state: GameState, techId: string, amount: number): boolean {
-  const prog = state.techs[techId];
-  if (!prog || prog.completed || !isTechUnlockedPrereqs(state, techId)) return false;
-  prog.progress = Math.min(100, prog.progress + amount);
-  if (prog.progress >= 100) {
-    prog.completed = true;
-    return true;
-  }
-  return false;
-}
-
-/** Evaluates automatic historical Eureka triggers based on player inventory/world milestones. */
-export function evaluateEurekas(state: GameState, realNowMs: number = Date.now()): string[] {
-  const newlyTriggered: string[] = [];
+export function evaluateEurekas(state: GameState): { eurekas: string[]; completed: string[] } {
+  const eurekas: string[] = [];
+  const completed: string[] = [];
   const check = (id: string, cond: boolean) => {
     if (!cond) return;
     const res = triggerEureka(state, id);
-    if (res.triggered) newlyTriggered.push(id);
+    if (res.triggered) eurekas.push(id);
+    if (res.completedNow) completed.push(id);
   };
+
   const inv = state.inventory;
-  const cal = getCalendar(state, realNowMs);
+  const allBuildings = [...state.islands.riverbank, ...state.islands.tundra];
+  const lithicCount = ['flint_scraper', 'acheulean_handaxe', 'flint_axe_blade'].filter((id) =>
+    state.craftedArtifacts.includes(id)
+  ).length;
 
-  check('lithic_percussion', (inv.flint_raw ?? 0) >= 1);
-  check('pyrite_fire', (inv.pyrite ?? 0) >= 1);
-  check('stone_boiling', (inv.quartzite ?? 0) >= 1 && state.hearthLit);
-  check('bast_retting', (inv.bast_raw ?? 0) >= 1);
-  check('compound_pitch', (inv.pine_resin ?? 0) >= 1);
+  check('oldowan_knapping', (inv.flint_raw ?? 0) >= 1 && (inv.quartzite ?? 0) >= 1);
+  check('acheulean_handaxe', state.craftedArtifacts.includes('flint_scraper'));
+  check('pyrite_fire', (inv.pyrite ?? 0) >= 1 && (inv.tinder_fungus ?? 0) >= 1);
+  check('stone_boiling', state.hearthLit);
+  check('levallois_blade', lithicCount >= 2);
+  check('bast_retting', (inv.bast_raw ?? 0) >= 2);
+  check('birch_tar_hafting', (inv.birch_bark ?? 0) >= 1);
+  check('hide_shelter', allBuildings.length >= 3);
   check('sand_heat_treat', (inv.sand ?? 0) >= 1 && (inv.flint_raw ?? 0) >= 1);
-  check('wet_grinding', (inv.sandstone ?? 0) >= 1);
-  check('pit_kiln_pottery', ((inv.clay_fine ?? 0) + (inv.clay_sandy ?? 0)) >= 1 && (inv.sand ?? 0) >= 1);
-  check('anaerobic_pit', (inv.acorn_mush ?? 0) >= 1 || cal.season === 'autumn');
-  check('charcoal_clamp', (inv.hardwood_log ?? 0) >= 3);
-  check('copper_smelt', (inv.malachite ?? 0) >= 1 || (inv.native_copper ?? 0) >= 1);
+  check('bone_harpoon_lamp', (inv.sandstone ?? 0) >= 1 && (inv.animal_bone ?? 0) >= 1);
+  check('eyed_needle_parka', (inv.smoked_leather ?? 0) >= 1);
+  check('ochre_tally_art', (inv.ochre ?? 0) >= 1 && state.craftedArtifacts.length >= 3);
 
-  return newlyTriggered;
+  return { eurekas, completed };
 }
 
-/** Computes real-time Bast Retting progress (0..120+). Optimal 70..100%; >100% rots! */
-export function getRettingPercent(state: GameState, realNowMs: number = Date.now()): number {
-  if (!state.retting) return 0;
-  const elapsed = Math.max(0, getSimNowMs(state, realNowMs) - state.retting.startedAtMs);
-  return Math.round((elapsed / state.retting.durationOptimalMs) * 85);
+/** Stress-free real-time progress (0..100%). Caps cleanly at 100% and NEVER rots! */
+export function getJobPercent(job: RipeningJob | null, state: GameState, realNowMs: number = Date.now()): number {
+  if (!job) return 0;
+  const elapsed = Math.max(0, getSimNowMs(state, realNowMs) - job.startedAtMs);
+  return Math.min(100, Math.round((elapsed / job.durationMs) * 100));
 }
 
-/** Computes real-time Clay Drying moisture (100% wet -> 10% bone-dry over 12h). */
-export function getKilnMoisturePercent(state: GameState, realNowMs: number = Date.now()): number {
-  if (!state.kiln) return 100;
-  if (state.kiln.firingState === 'prep') return 100;
-  const elapsed = Math.max(0, getSimNowMs(state, realNowMs) - state.kiln.dryingStartedAtMs);
-  const dryFraction = Math.min(1, elapsed / (12 * MS_PER_HOUR));
-  return Math.round(100 - dryFraction * 90);
-}
-
-/** Computes real-time Charcoal Clamp stage (0..12h carbonizing, 12..18h cooling, >=18h ready). */
-export function getCharcoalStatus(state: GameState, realNowMs: number = Date.now()): {
-  hours: number;
-  phase: 'none' | 'carbonizing' | 'cooling' | 'ready';
-} {
-  if (!state.charcoal) return { hours: 0, phase: 'none' };
-  const hours = Math.max(0, (getSimNowMs(state, realNowMs) - state.charcoal.startedAtMs) / MS_PER_HOUR);
-  if (hours < 12) return { hours: Math.round(hours * 10) / 10, phase: 'carbonizing' };
-  if (hours < 18) return { hours: Math.round(hours * 10) / 10, phase: 'cooling' };
-  return { hours: Math.round(hours * 10) / 10, phase: 'ready' };
-}
-
-export function canPlaceBuilding(state: GameState, type: StationType): { ok: boolean; reason?: 'tech' | 'res' | 'exists' } {
+export function canPlaceBuilding(
+  state: GameState,
+  type: StationType,
+  isWaterTile: boolean
+): { ok: boolean; reason?: 'tech' | 'res' | 'exists' | 'water' } {
   const def = BUILDINGS[type];
-  if (state.buildings.some((b) => b.type === type)) return { ok: false, reason: 'exists' };
-  if (!state.techs[def.requiredTech]?.completed) return { ok: false, reason: 'tech' };
+  const list = getActiveBuildings(state);
+  if (def.unique && list.some((b) => b.type === type)) return { ok: false, reason: 'exists' };
+  if (def.requiredTech && !state.techs[def.requiredTech]?.completed) return { ok: false, reason: 'tech' };
+  if (def.onWaterOnly && !isWaterTile) return { ok: false, reason: 'water' };
+  if (!def.onWaterOnly && isWaterTile) return { ok: false, reason: 'water' };
   if (!hasItems(state, def.cost)) return { ok: false, reason: 'res' };
   return { ok: true };
 }
 
-export function placeBuilding(state: GameState, type: StationType, tx: number, tz: number): boolean {
-  const check = canPlaceBuilding(state, type);
+export function placeBuilding(
+  state: GameState,
+  type: StationType,
+  tx: number,
+  tz: number,
+  rot: 0 | 1 | 2 | 3 = 0,
+  isWaterTile = false
+): boolean {
+  const check = canPlaceBuilding(state, type, isWaterTile);
   if (!check.ok) return false;
   if (!consumeItems(state, BUILDINGS[type].cost)) return false;
-  state.buildings.push({ id: `${type}_${Date.now()}`, type, tx, tz });
+  getActiveBuildings(state).push({ id: `${type}_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`, type, tx, tz, rot });
   return true;
+}
+
+export function rotateBuilding(state: GameState, id: string): boolean {
+  const b = getActiveBuildings(state).find((x) => x.id === id);
+  if (!b) return false;
+  b.rot = ((b.rot + 1) % 4) as 0 | 1 | 2 | 3;
+  return true;
+}
+
+export function moveBuilding(state: GameState, id: string, tx: number, tz: number, isWaterTile: boolean): boolean {
+  const list = getActiveBuildings(state);
+  const b = list.find((x) => x.id === id);
+  if (!b) return false;
+  const def = BUILDINGS[b.type];
+  if (def.onWaterOnly && !isWaterTile) return false;
+  if (!def.onWaterOnly && isWaterTile) return false;
+  if (list.some((x) => x.id !== id && x.tx === tx && x.tz === tz)) return false;
+  b.tx = tx;
+  b.tz = tz;
+  return true;
+}
+
+/** Demolishes a placed station/decoration with 100% material refund for stress-free camp decorating! */
+export function removeBuildingWithRefund(state: GameState, id: string): boolean {
+  const list = getActiveBuildings(state);
+  const idx = list.findIndex((x) => x.id === id);
+  if (idx < 0) return false;
+  const [removed] = list.splice(idx, 1);
+  for (const [itemId, qty] of Object.entries(BUILDINGS[removed.type].cost)) {
+    addItem(state, itemId, qty);
+  }
+  return true;
+}
+
+/** Rich showcase homestead preset (?preset=homestead) showing the cozy decorated Paleolithic camp! */
+export function createShowcaseHomesteadState(
+  nowMs: number = Date.now(),
+  island: IslandId = 'riverbank',
+  tod: TimeOfDayMode = 'day'
+): GameState {
+  const s = createInitialState(nowMs);
+  s.timeOffsetMs = 3 * MS_PER_DAY;
+  s.lastInsightSyncMs = nowMs + s.timeOffsetMs;
+  s.activeIsland = island;
+  s.timeOfDayMode = tod;
+  s.hearthLit = true;
+  s.outfit = island === 'tundra' ? 'parka' : 'straw';
+
+  for (const node of TECH_NODES) {
+    if (node.id === 'ochre_tally_art') {
+      s.techs[node.id] = { insight: node.insightCost * 0.65, eurekaTriggered: true, completed: false };
+    } else {
+      s.techs[node.id] = { insight: node.insightCost, eurekaTriggered: true, completed: true };
+    }
+  }
+  s.activeTechId = 'ochre_tally_art';
+  s.craftedArtifacts = ['flint_scraper', 'acheulean_handaxe', 'flint_axe_blade', 'bone_harpoon', 'sandstone_lamp'];
+
+  s.inventory = {
+    flint_raw: 3,
+    flint_heated: 2,
+    quartzite: 5,
+    sand: 3,
+    sandstone: 3,
+    sticks: 6,
+    bast_raw: 3,
+    birch_bark: 3,
+    tinder_fungus: 2,
+    acorn_raw: 3,
+    berries: 3,
+    pyrite: 2,
+    ochre: 2,
+    animal_bone: 3,
+    raw_hide: 2,
+    river_fish: 2,
+    bast_cordage: 4,
+    birch_tar: 2,
+    smoked_leather: 2,
+    acorn_mush: 2,
+    reed_basket: 1,
+    stone_axe: 1,
+    flint_scraper: 1,
+    acheulean_handaxe: 1,
+    flint_axe_blade: 1,
+    bone_harpoon: 1,
+    sandstone_lamp: 1,
+  };
+
+  const decoratedCamp: PlacedBuilding[] = [
+    // Core stations
+    { id: 'sh_1', type: 'shelter', tx: 8, tz: 2, rot: 0 },
+    { id: 'hr_1', type: 'hearth', tx: 6, tz: 4, rot: 0 },
+    { id: 'wb_1', type: 'workbench', tx: 10, tz: 4, rot: 0 },
+    { id: 'tp_1', type: 'tar_pit', tx: 12, tz: 4, rot: 0 },
+    { id: 'rp_1', type: 'retting_pool', tx: 7, tz: 10, rot: 0 },
+    { id: 'hk_1', type: 'hide_rack', tx: 4, tz: 12, rot: 0 },
+    { id: 'og_1', type: 'ochre_gallery', tx: 9, tz: 13, rot: 0 },
+    // Cozy Paleolithic decorations & log footbridge!
+    { id: 'br_1', type: 'log_bridge', tx: 5, tz: 8, rot: 0 },
+    { id: 'lp_1', type: 'oil_lamp', tx: 7, tz: 4, rot: 0 },
+    { id: 'lp_2', type: 'oil_lamp', tx: 6, tz: 11, rot: 0 },
+    { id: 'pt_1', type: 'pebble_path', tx: 8, tz: 4, rot: 0 },
+    { id: 'pt_2', type: 'pebble_path', tx: 8, tz: 5, rot: 0 },
+    { id: 'bn_1', type: 'log_bench', tx: 5, tz: 5, rot: 1 },
+    { id: 'fw_1', type: 'firewood_stack', tx: 9, tz: 2, rot: 0 },
+    { id: 'fr_1', type: 'fish_rack', tx: 11, tz: 10, rot: 0 },
+    { id: 'fl_1', type: 'wildflower_bed', tx: 6, tz: 13, rot: 0 },
+    { id: 'cn_1', type: 'stone_cairn', tx: 3, tz: 10, rot: 0 },
+    { id: 'tl_1', type: 'tally_monolith', tx: 11, tz: 13, rot: 0 },
+  ];
+
+  s.islands.riverbank = decoratedCamp.map((b) => ({ ...b }));
+  s.islands.tundra = decoratedCamp.map((b) => ({ ...b, id: `td_${b.id}` }));
+
+  const simNow = nowMs + s.timeOffsetMs;
+  s.retting = { startedAtMs: simNow - Math.round(2 * MS_PER_HOUR * 0.85), durationMs: 2 * MS_PER_HOUR };
+  s.hideJob = { startedAtMs: simNow - 3 * MS_PER_HOUR, durationMs: 3 * MS_PER_HOUR }; // 100% ready!
+
+  return s;
 }
 
 export function saveState(state: GameState): void {
   try {
-    state.lastActiveMs = Date.now();
     localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
   } catch {
-    // Ignore storage quota errors in sandboxed frames
+    // ignore storage quota errors
   }
 }
 
@@ -396,13 +465,13 @@ export function loadState(): GameState {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) return createInitialState();
     const parsed = JSON.parse(raw) as GameState;
-    if (!parsed || parsed.version !== 1) return createInitialState();
-    // Ensure any newly added tech nodes exist
+    if (!parsed || parsed.version !== 2) return createInitialState();
     for (const node of TECH_NODES) {
       if (!parsed.techs[node.id]) {
-        parsed.techs[node.id] = { progress: 0, eurekaTriggered: false, completed: false };
+        parsed.techs[node.id] = { insight: 0, eurekaTriggered: false, completed: false };
       }
     }
+    syncInsightResearch(parsed);
     return parsed;
   } catch {
     return createInitialState();

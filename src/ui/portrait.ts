@@ -1,33 +1,59 @@
-/** Renders a clean 3/4 isometric cute voxel bust portrait matching the smooth matte-clay diorama. */
-export function renderPioneerPortraitSvg(stage: 0 | 1 | 2 | 3, winter: boolean): string {
-  const bgTop = winter ? '#344654' : '#2f3640';
-  const bgBot = winter ? '#263440' : '#262c34';
+import { OutfitId } from '../state/gameState';
 
-  const tunic = winter ? '#6e5844' : stage === 0 ? '#bfa47e' : stage === 1 ? '#9c6a42' : stage === 2 ? '#8f6239' : '#5c402e';
-  const tunicShade = winter ? '#544132' : stage === 0 ? '#a18663' : stage === 1 ? '#7d5230' : stage === 2 ? '#734d2c' : '#452f20';
+/** Renders a clean 3/4 isometric cute voxel bust portrait matching the smooth matte-clay diorama & wardrobe outfit. */
+export function renderPioneerPortraitSvg(outfit: OutfitId, isTundra: boolean): string {
+  const bgTop = isTundra ? '#344654' : '#2f3640';
+  const bgBot = isTundra ? '#263440' : '#262c34';
 
-  const hatSvg = winter
-    ? `
+  const tunic =
+    outfit === 'parka'
+      ? '#6e5844'
+      : outfit === 'tunic'
+        ? '#bfa47e'
+        : outfit === 'poncho'
+          ? '#9c6a42'
+          : outfit === 'straw'
+            ? '#8f6239'
+            : '#6b4738';
+  const tunicShade =
+    outfit === 'parka'
+      ? '#544132'
+      : outfit === 'tunic'
+        ? '#a18663'
+        : outfit === 'poncho'
+          ? '#7d5230'
+          : outfit === 'straw'
+            ? '#734d2c'
+            : '#523428';
+
+  const hatSvg =
+    outfit === 'parka'
+      ? `
       <rect x="6" y="4" width="20" height="4" fill="#ece5d6"/>
       <rect x="6" y="8" width="5" height="12" fill="#d6ccba"/>
       <rect x="21" y="8" width="4" height="12" fill="#ece5d6"/>
       <rect x="11" y="8" width="10" height="1" fill="#c7bc9f"/>
     `
-    : stage >= 2
-      ? `
+      : outfit === 'straw'
+        ? `
         <rect x="3" y="8" width="26" height="3" fill="#e6ca7e"/>
         <rect x="3" y="10" width="26" height="1" fill="#c7aa62"/>
         <rect x="7" y="4" width="18" height="4" fill="#d9b96e"/>
         <rect x="7" y="4" width="18" height="1" fill="#f0d998"/>
         <rect x="7" y="7" width="4" height="1" fill="#bfa058"/>
       `
-      : '';
+        : '';
 
   const gearSvg =
-    stage === 1
+    outfit === 'poncho'
       ? `<rect x="12" y="23" width="3" height="9" fill="#5c3d26"/><rect x="12" y="25" width="3" height="2" fill="#e6ca7e"/>`
-      : stage === 3
-        ? `<rect x="11" y="24" width="11" height="8" fill="#452f20"/><rect x="16" y="25" width="2" height="3" fill="#de824e"/>`
+      : outfit === 'shell'
+        ? `
+          <rect x="12" y="23" width="11" height="2" fill="#cc5d3b"/>
+          <rect x="14" y="25" width="2" height="2" fill="#f5ecd9"/>
+          <rect x="17" y="26" width="2" height="2" fill="#e5c158"/>
+          <rect x="20" y="25" width="2" height="2" fill="#f5ecd9"/>
+        `
         : '';
 
   return `
@@ -61,7 +87,7 @@ export function renderPioneerPortraitSvg(stage: 0 | 1 | 2 | 3, winter: boolean):
       <rect x="12" y="10" width="4" height="1" fill="#5c3d26"/>
       <rect x="18" y="10" width="4" height="1" fill="#5c3d26"/>
 
-      ${stage >= 3 ? '<rect x="12" y="18" width="10" height="3" fill="#5c3d26"/>' : ''}
+      ${outfit === 'shell' ? '<rect x="12" y="8" width="10" height="1" fill="#cc5d3b"/>' : ''}
       ${hatSvg}
     </svg>
   `;

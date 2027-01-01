@@ -1,5 +1,12 @@
 import * as THREE from 'three';
-import { GameState, getCalendar, getPioneerStage, PlacedBuilding } from '../state/gameState';
+import {
+  GameState,
+  getActiveBuildings,
+  getCalendar,
+  IslandId,
+  OutfitId,
+  PlacedBuilding,
+} from '../state/gameState';
 import { GatherZone } from '../puzzles/minesweeper';
 import { createVoxelMaterialSet, VoxelMaterialSet } from './voxelTextures';
 import {
@@ -11,7 +18,7 @@ import {
 } from './voxelModels';
 
 export type VoxelClickEvent =
-  | { kind: 'empty_tile'; tx: number; tz: number; screenX: number; screenY: number }
+  | { kind: 'empty_tile'; tx: number; tz: number; isWater: boolean; screenX: number; screenY: number }
   | { kind: 'station'; building: PlacedBuilding }
   | { kind: 'natural'; zone: GatherZone };
 
@@ -51,8 +58,8 @@ export class VoxelScene {
 
   private mats: VoxelMaterialSet;
   private tiles: TileMeta[][] = [];
-  private pioneerPos = new THREE.Vector3(1.5, 0.9, 2.5);
-  private pioneerTarget = new THREE.Vector3(1.5, 0.9, 2.5);
+  private pioneerPos = new THREE.Vector3(1.5, 0.96, 2.5);
+  private pioneerTarget = new THREE.Vector3(1.5, 0.96, 2.5);
   private pioneerYaw = -0.6;
   private wanderTimer = 2.4;
   private walkClock = 0;
@@ -67,21 +74,25 @@ export class VoxelScene {
   private camDesiredZoom = 1.0;
   private frustumSize = 18.8;
 
+  private ambientLight: THREE.AmbientLight;
   private sunLight: THREE.DirectionalLight;
   private rimLight: THREE.DirectionalLight;
   private hemiLight: THREE.HemisphereLight;
   private fireLight: THREE.PointLight;
 
   private onClickCallback: (ev: VoxelClickEvent) => void;
-  private lastSeason = '';
-  private lastStage = -1;
+  private lastThemeKey = '';
+  private lastOutfit: OutfitId | '' = '';
   private lastBuildingsSig = '';
   private lastHearthLit = false;
+  private lastDarkTime = false;
   private rafId = 0;
   private lastFrameTime = performance.now();
   private isZoomedDetail = false;
   private focusLookAt: THREE.Vector3 | null = null;
   private buildMode = false;
+  private moveMode = false;
+  private latestState: GameState | null = null;
 
   constructor(container: HTMLElement, onClick: (ev: VoxelClickEvent) => void) {
     this.container = container;
@@ -110,8 +121,9 @@ export class VoxelScene {
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     container.appendChild(this.renderer.domElement);
 
-    // Bright pastel studio GI lighting (eliminates dark muddy shadows)
-    this.scene.add(new THREE.AmbientLight(0xfffaf0, 0.52));
+    // Bright pastel studio GI lighting (v3 locked aesthetic!)
+    this.ambientLight = new THREE.AmbientLight(0xfffaf0, 0.52);
+    this.scene.add(this.ambientLight);
 
     this.hemiLight = new THREE.HemisphereLight(0xf2f8ff, 0xd8c7b0, 0.92);
     this.scene.add(this.hemiLight);
@@ -135,14 +147,13 @@ export class VoxelScene {
     this.rimLight.position.set(-16, 12, -14);
     this.scene.add(this.rimLight);
 
-    this.fireLight = new THREE.PointLight(0xff8c2b, 0, 8, 1.5);
+    this.fireLight = new THREE.PointLight(0xff993b, 0, 9, 1.5);
     this.fireLight.position.set(0, 1.8, 0);
     this.scene.add(this.fireLight);
 
     this.scene.add(this.rootGroup);
     this.rootGroup.add(this.terrainGroup, this.naturalGroup, this.buildingGroup, this.particleGroup, this.pioneerGroup);
 
-    // Crisp glowing amber cubic tile highlight
     const boxGeo = new THREE.BoxGeometry(1.04, 0.28, 1.04);
     const edges = new THREE.EdgesGeometry(boxGeo);
     this.hoverOutline = new THREE.LineSegments(
@@ -154,9 +165,9 @@ export class VoxelScene {
 
     this.mats = createVoxelMaterialSet('spring');
     this.initTileLayout();
-    this.buildTerrain('spring');
+    this.buildTerrain('spring', 'riverbank');
     this.buildNaturalProps();
-    this.buildPioneer(0, false);
+    this.buildPioneer('tunic');
 
     window.addEventListener('resize', this.handleResize);
     this.renderer.domElement.addEventListener('pointermove', this.handlePointerMove);
@@ -165,9 +176,10 @@ export class VoxelScene {
     this.animate();
   }
 
-  public setBuildMode(enabled: boolean): void {
+  public setBuildMode(enabled: boolean, moveMode = false): void {
     this.buildMode = enabled;
-    this.renderer.domElement.style.cursor = enabled ? 'crosshair' : 'default';
+    this.moveMode = moveMode;
+    this.renderer.domElement.style.cursor = enabled || moveMode ? 'crosshair' : 'default';
   }
 
   public focusStation(building: PlacedBuilding | null): void {
@@ -181,8 +193,7 @@ export class VoxelScene {
     this.isZoomedDetail = true;
     const wx = building.tx - HALF + 0.5;
     const wz = building.tz - HALF + 0.5;
-    const ty = this.tiles[building.tx]?.[building.tz]?.yTop ?? 0.9;
-    // Offset slightly so the right-side dark-slate panel sits cleanly beside the zoomed 3D station!
+    const ty = this.tiles[building.tx]?.[building.tz]?.yTop ?? 0.96;
     this.camDesiredTarget.set(wx + 1.15, ty + 0.35, wz - 0.75);
     this.camDesiredZoom = 2.35;
     this.focusLookAt = new THREE.Vector3(wx, ty, wz);
@@ -190,50 +201,77 @@ export class VoxelScene {
   }
 
   public syncState(state: GameState): void {
+    this.latestState = state;
     const cal = getCalendar(state);
-    const stage = getPioneerStage(state);
+    const effectiveSeason = state.activeIsland === 'tundra' ? 'winter' : cal.season;
+    const themeKey = `${state.activeIsland}:${effectiveSeason}`;
+    const isDarkTime = cal.effectiveTod !== 'day';
+    const buildings = getActiveBuildings(state);
     const bSig =
-      state.buildings.map((b) => `${b.type}@${b.tx},${b.tz}`).join('|') +
-      `|r:${!!state.retting}|k:${state.kiln?.firingState ?? 'n'}|c:${state.charcoal?.phase ?? 'n'}`;
+      `${state.activeIsland}|` +
+      buildings.map((b) => `${b.type}@${b.tx},${b.tz}:r${b.rot}`).join('|') +
+      `|a:${state.craftedArtifacts.length}`;
 
-    const seasonChanged = this.lastSeason !== cal.season;
-    if (seasonChanged) {
-      this.lastSeason = cal.season;
-      this.mats = createVoxelMaterialSet(cal.season);
-      this.buildTerrain(cal.season);
+    const themeChanged = this.lastThemeKey !== themeKey;
+    if (themeChanged) {
+      this.lastThemeKey = themeKey;
+      this.mats = createVoxelMaterialSet(effectiveSeason);
+      this.buildTerrain(effectiveSeason, state.activeIsland);
       this.buildNaturalProps();
-      this.buildPioneer(stage, cal.season === 'winter');
-      this.rebuildBuildings(state);
-    } else if (this.lastStage !== stage) {
-      this.lastStage = stage;
-      this.buildPioneer(stage, cal.season === 'winter');
+      this.buildPioneer(state.outfit);
+      this.rebuildBuildings(state, isDarkTime);
+    } else if (this.lastOutfit !== state.outfit) {
+      this.lastOutfit = state.outfit;
+      this.buildPioneer(state.outfit);
     }
 
-    this.updateAtmosphere(cal.season, state.weather);
+    this.updateAtmosphere(effectiveSeason, cal.effectiveTod);
 
-    if (!seasonChanged && (this.lastBuildingsSig !== bSig || this.lastHearthLit !== state.hearthLit)) {
+    if (
+      !themeChanged &&
+      (this.lastBuildingsSig !== bSig || this.lastHearthLit !== state.hearthLit || this.lastDarkTime !== isDarkTime)
+    ) {
       this.lastBuildingsSig = bSig;
       this.lastHearthLit = state.hearthLit;
-      this.rebuildBuildings(state);
-    } else if (seasonChanged) {
-      this.lastStage = stage;
+      this.lastDarkTime = isDarkTime;
+      this.rebuildBuildings(state, isDarkTime);
+    } else if (themeChanged) {
+      this.lastOutfit = state.outfit;
       this.lastBuildingsSig = bSig;
       this.lastHearthLit = state.hearthLit;
+      this.lastDarkTime = isDarkTime;
     }
   }
 
-  private updateAtmosphere(season: string, weather: string): void {
+  private updateAtmosphere(season: string, tod: 'day' | 'dusk' | 'night'): void {
     const el = this.container;
-    if (weather === 'rain') {
-      el.style.background = 'linear-gradient(155deg, #748794 0%, #92a0a8 52%, #b0b8b5 100%)';
-      this.sunLight.intensity = 0.92;
-      this.hemiLight.intensity = 0.98;
-    } else if (season === 'winter') {
-      el.style.background = 'linear-gradient(155deg, #98adc2 0%, #c0d0de 52%, #e0e8ef 100%)';
+    if (tod === 'night') {
+      el.style.background = 'linear-gradient(160deg, #1b2434 0%, #263144 52%, #313d52 100%)';
+      this.ambientLight.intensity = 0.28;
+      this.hemiLight.intensity = 0.45;
+      this.sunLight.intensity = 0.42;
+      this.sunLight.color.setHex(0xa8c6f0);
+      this.rimLight.intensity = 0.35;
+      return;
+    }
+    if (tod === 'dusk') {
+      el.style.background = 'linear-gradient(160deg, #5e6d88 0%, #c69a7e 52%, #edd2b4 100%)';
+      this.ambientLight.intensity = 0.42;
+      this.hemiLight.intensity = 0.72;
+      this.sunLight.intensity = 0.98;
+      this.sunLight.color.setHex(0xffc994);
+      this.rimLight.intensity = 0.4;
+      return;
+    }
+    this.ambientLight.intensity = 0.52;
+    this.hemiLight.intensity = 0.92;
+    this.rimLight.intensity = 0.48;
+    if (season === 'winter') {
+      el.style.background = 'linear-gradient(160deg, #cadbe6 0%, #dde6ec 52%, #edf2f5 100%)';
       this.sunLight.intensity = 1.2;
       this.sunLight.color.setHex(0xedf5ff);
     } else if (season === 'autumn') {
-      el.style.background = 'linear-gradient(155deg, #dfd4be 0%, #ede2cc 52%, #f4ecd9 100%)';
+      el.style.background = 'linear-gradient(160deg, #dfd4be 0%, #ede2cc 52%, #f4ecd9 100%)';
       this.sunLight.intensity = 1.28;
       this.sunLight.color.setHex(0xffe8c6);
     } else {
@@ -243,7 +281,6 @@ export class VoxelScene {
     }
   }
 
-  /** Clean architectural 16x16 floating riverbank layout: sleek axis-aligned river channel, 1-step waterfall, smooth terraces */
   private initTileLayout(): void {
     this.tiles = [];
     for (let tx = 0; tx < GRID; tx++) {
@@ -280,15 +317,22 @@ export class VoxelScene {
     }
   }
 
-  private buildTerrain(season: string): void {
+  private buildTerrain(season: string, island: IslandId): void {
     this.clearGroup(this.terrainGroup);
     this.tileMeshes = [];
     this.waterMeshes = [];
     this.waterfallParticles = [];
 
     const unitBox = new THREE.BoxGeometry(1, 1, 1);
-    const tuftDarkMat = new THREE.MeshStandardMaterial({ color: season === 'winter' ? 0xd0dce5 : season === 'autumn' ? 0xb58d46 : 0x86ad4c, roughness: 0.85 });
-    const tuftLightMat = new THREE.MeshStandardMaterial({ color: season === 'winter' ? 0xe5edf2 : season === 'autumn' ? 0xcba152 : 0x98bf5c, roughness: 0.85 });
+    const isSnow = season === 'winter' || island === 'tundra';
+    const tuftDarkMat = new THREE.MeshStandardMaterial({
+      color: isSnow ? 0xcad9e3 : season === 'autumn' ? 0xb58d46 : 0x86ad4c,
+      roughness: 0.85,
+    });
+    const tuftLightMat = new THREE.MeshStandardMaterial({
+      color: isSnow ? 0xe4eef4 : season === 'autumn' ? 0xcba152 : 0x98bf5c,
+      roughness: 0.85,
+    });
 
     for (let tx = 0; tx < GRID; tx++) {
       for (let tz = 0; tz < GRID; tz++) {
@@ -296,14 +340,12 @@ export class VoxelScene {
         const wx = tx - HALF + 0.5;
         const wz = tz - HALF + 0.5;
 
-        // Bottom clean stepped stone bedrock slab
         const rock = new THREE.Mesh(unitBox, this.mats.bedrockCutaway);
         rock.scale.set(1, 0.85, 1);
         rock.position.set(wx, -1.05, wz);
         rock.receiveShadow = true;
         this.terrainGroup.add(rock);
 
-        // Middle clean stepped earth cutaway variants (lowered cleanly below riverbed under water!)
         const dirtMat = this.mats.dirtCutawayVariants[(tx * 3 + tz * 7) % this.mats.dirtCutawayVariants.length];
         const dirt = new THREE.Mesh(unitBox, dirtMat);
         if (meta.surface === 'water' || meta.surface === 'waterfall') {
@@ -318,7 +360,6 @@ export class VoxelScene {
 
         if (meta.surface === 'water' || meta.surface === 'waterfall') {
           const isFall = meta.surface === 'waterfall';
-          // Cute white sparkle cubes on clear water surface
           if (!isFall && ((tx === 3 && tz === 8) || (tx === 5 && tz === 7) || (tx === 10 && tz === 8) || (tx === 13 && tz === 9))) {
             const spk = new THREE.Mesh(unitBox, this.mats.waterFoam);
             spk.scale.set(0.14, 0.04, 0.14);
@@ -330,11 +371,9 @@ export class VoxelScene {
           const mats =
             meta.surface === 'clay_bank'
               ? this.mats.clayBlockMats
-              : meta.surface === 'path'
-                ? this.mats.pathDirt
-                : checker === 0
-                  ? this.mats.grassBlockMatsA
-                  : this.mats.grassBlockMatsB;
+              : checker === 0
+                ? this.mats.grassBlockMatsA
+                : this.mats.grassBlockMatsB;
 
           const topH = Math.max(0.35, meta.yTop - 0.32);
           const top = new THREE.Mesh(unitBox, mats);
@@ -346,36 +385,29 @@ export class VoxelScene {
           this.terrainGroup.add(top);
           this.tileMeshes.push(top);
 
-          // Cute 3-blade grass tufts & occasional tiny smooth light-grey pebbles
           const hash = Math.sin(tx * 12.9898 + tz * 78.233) * 43758.5453;
           const frac = hash - Math.floor(hash);
           const keepClear =
-            (tx === 8 && tz === 2) ||
-            (tx === 6 && tz === 4) ||
-            (tx === 10 && tz === 4) ||
-            (tx === 12 && tz === 4) ||
-            (tx === 7 && tz === 10) ||
-            (tx === 4 && tz === 13) ||
-            (tx === 9 && tz === 14);
-          if (meta.surface === 'grass' && !keepClear && frac > 0.82 && !(tx <= 3 && tz <= 3)) {
-            const ox = wx + (frac - 0.9) * 1.4;
-            const oz = wz - (frac - 0.88) * 1.1;
-            const offsets: Array<[number, number, number, boolean]> = [
+            (tx >= 4 && tx <= 12 && tz >= 2 && tz <= 5) ||
+            (tx >= 3 && tx <= 12 && tz >= 10 && tz <= 14);
+          if (meta.surface === 'grass' && !keepClear && frac > 0.78 && !(tx <= 3 && tz <= 3)) {
+            const ox = wx + (frac - 0.88) * 1.3;
+            const oz = wz - (frac - 0.85) * 1.1;
+            for (const [bx, bh, bz, light] of [
               [-0.08, 0.14, 0.02, false],
               [0.02, 0.2, -0.05, true],
               [0.1, 0.12, 0.06, false],
-            ];
-            for (const [bx, bh, bz, light] of offsets) {
+            ] as Array<[number, number, number, boolean]>) {
               const blade = new THREE.Mesh(unitBox, light ? tuftLightMat : tuftDarkMat);
               blade.scale.set(0.06, bh, 0.06);
               blade.position.set(ox + bx, meta.yTop + bh / 2, oz + bz);
               blade.castShadow = true;
               this.terrainGroup.add(blade);
             }
-          } else if (meta.surface === 'grass' && !keepClear && frac < 0.07) {
+          } else if (meta.surface === 'grass' && !keepClear && frac < 0.08) {
             const peb = new THREE.Mesh(unitBox, this.mats.stone);
             peb.scale.set(0.15, 0.08, 0.15);
-            peb.position.set(wx + (frac - 0.035) * 4, meta.yTop + 0.04, wz - (frac - 0.03) * 3);
+            peb.position.set(wx + (frac - 0.04) * 4, meta.yTop + 0.04, wz - (frac - 0.03) * 3);
             peb.castShadow = true;
             this.terrainGroup.add(peb);
           }
@@ -383,8 +415,8 @@ export class VoxelScene {
       }
     }
 
-    // Two unified seamless crystal-turquoise river slabs (tz = 7..9 -> Z = -1..+2, center 0.5, depth 3.0)
-    const upperBedMat = new THREE.MeshStandardMaterial({ color: 0x569eb8, roughness: 0.82 });
+    // Two unified seamless crystal-turquoise river slabs (zero internal seams!)
+    const upperBedMat = new THREE.MeshStandardMaterial({ color: isSnow ? 0x6ea9c4 : 0x569eb8, roughness: 0.82 });
     const upperBed = new THREE.Mesh(unitBox, upperBedMat);
     upperBed.scale.set(8.0, 0.16, 3.0);
     upperBed.position.set(-4.0, 0.18, 0.5);
@@ -395,12 +427,12 @@ export class VoxelScene {
     upperWater.scale.set(8.0, 0.42, 3.0);
     upperWater.position.set(-4.0, 0.47, 0.5);
     upperWater.receiveShadow = true;
-    upperWater.userData = { clickKind: 'natural', zone: 'river' as GatherZone };
+    upperWater.userData = { clickKind: 'water_slab', isUpper: true };
     this.terrainGroup.add(upperWater);
     this.waterMeshes.push({ mesh: upperWater, baseY: 0.47 });
     this.tileMeshes.push(upperWater);
 
-    const lowerBedMat = new THREE.MeshStandardMaterial({ color: 0x4d92ac, roughness: 0.82 });
+    const lowerBedMat = new THREE.MeshStandardMaterial({ color: isSnow ? 0x619ab5 : 0x4d92ac, roughness: 0.82 });
     const lowerBed = new THREE.Mesh(unitBox, lowerBedMat);
     lowerBed.scale.set(8.0, 0.16, 3.0);
     lowerBed.position.set(4.0, 0.18, 0.5);
@@ -411,12 +443,12 @@ export class VoxelScene {
     lowerWater.scale.set(8.0, 0.24, 3.0);
     lowerWater.position.set(4.0, 0.38, 0.5);
     lowerWater.receiveShadow = true;
-    lowerWater.userData = { clickKind: 'natural', zone: 'river' as GatherZone };
+    lowerWater.userData = { clickKind: 'water_slab', isUpper: false };
     this.terrainGroup.add(lowerWater);
     this.waterMeshes.push({ mesh: lowerWater, baseY: 0.38 });
     this.tileMeshes.push(lowerWater);
 
-    // Sleek waterfall foam crest & animated spray along the wx = 0.02 step lip
+    // Sleek waterfall foam crest along wx = 0.02
     const crest = new THREE.Mesh(unitBox, this.mats.waterFoam);
     crest.scale.set(0.22, 0.22, 2.98);
     crest.position.set(0.02, 0.59, 0.5);
@@ -438,7 +470,6 @@ export class VoxelScene {
     this.clearGroup(this.naturalGroup);
     this.interactableMeshes = [];
 
-    // Handcrafted micro-voxel pine trees around back terrace & edges (clicking opens Forest!)
     const trees: Array<[number, number, number, number]> = [
       [1, 1, 1.15, 11],
       [3, 0, 0.92, 23],
@@ -460,22 +491,20 @@ export class VoxelScene {
       this.naturalGroup.add(tree);
     }
 
-    // Sculpted Flint & Pyrite quarry outcrop on upper terrace (clicking opens Mine / Quarry!)
     const rockMeta = this.tiles[3][2];
     const boulder = buildMicroVoxelFlintBoulder(this.mats);
     boulder.position.set(3 - HALF + 0.5, rockMeta.yTop, 2 - HALF + 0.5);
     boulder.traverse((obj) => {
       if (obj instanceof THREE.Mesh) {
-        obj.userData = { clickKind: 'natural', zone: 'mine' as GatherZone };
+        obj.userData = { clickKind: 'natural', zone: 'cliff' as GatherZone };
         this.interactableMeshes.push(obj);
       }
     });
     this.naturalGroup.add(boulder);
 
-    // Wild berry bush (clicking opens Forest!)
-    const bushMeta = this.tiles[11][12];
+    const bushMeta = this.tiles[12][12];
     const bush = buildMicroVoxelBerryBush(this.mats);
-    bush.position.set(11 - HALF + 0.5, bushMeta.yTop, 12 - HALF + 0.5);
+    bush.position.set(12 - HALF + 0.5, bushMeta.yTop, 12 - HALF + 0.5);
     bush.traverse((obj) => {
       if (obj instanceof THREE.Mesh) {
         obj.userData = { clickKind: 'natural', zone: 'forest' as GatherZone };
@@ -484,10 +513,9 @@ export class VoxelScene {
     });
     this.naturalGroup.add(bush);
 
-    // Stepping stones across shallow river ford + cattail reeds
     const unitBox = new THREE.BoxGeometry(1, 1, 1);
     for (const [sx, sz] of [
-      [5, 8],
+      [3, 8],
       [10, 8],
     ]) {
       const st = new THREE.Mesh(unitBox, this.mats.stone);
@@ -500,13 +528,12 @@ export class VoxelScene {
       this.interactableMeshes.push(st);
     }
 
-    const reedCoords: Array<[number, number]> = [
+    for (const [rx, rz] of [
       [2, 6],
       [10, 6],
       [4, 10],
       [12, 10],
-    ];
-    for (const [rx, rz] of reedCoords) {
+    ]) {
       const wx = rx - HALF + 0.5;
       const wz = rz - HALF + 0.5;
       const baseY = this.tiles[rx][rz].yTop;
@@ -524,13 +551,11 @@ export class VoxelScene {
       }
     }
 
-    // Tidy fallen branches on open grass (clear of all 7 stations)
-    const stickPositions: Array<[number, number, number]> = [
+    for (const [sx, sz, rot] of [
       [4, 4, 0.45],
-      [13, 13, -0.55],
-      [2, 12, 0.65],
-    ];
-    for (const [sx, sz, rot] of stickPositions) {
+      [14, 13, -0.55],
+      [2, 13, 0.65],
+    ]) {
       const st = new THREE.Mesh(unitBox, this.mats.bark);
       st.scale.set(0.68, 0.11, 0.12);
       st.position.set(sx - HALF + 0.5, this.tiles[sx][sz].yTop + 0.055, sz - HALF + 0.5);
@@ -542,9 +567,9 @@ export class VoxelScene {
     }
   }
 
-  private buildPioneer(stage: 0 | 1 | 2 | 3, winter: boolean): void {
+  private buildPioneer(outfit: OutfitId): void {
     this.clearGroup(this.pioneerGroup);
-    const built = buildMicroVoxelPioneer(stage, winter, this.mats);
+    const built = buildMicroVoxelPioneer(outfit, this.mats);
     this.pioneerLeftLeg = built.leftLeg;
     this.pioneerRightLeg = built.rightLeg;
     this.pioneerLeftArm = built.leftArm;
@@ -553,7 +578,7 @@ export class VoxelScene {
     this.pioneerGroup.position.copy(this.pioneerPos);
   }
 
-  private rebuildBuildings(state: GameState): void {
+  private rebuildBuildings(state: GameState, isDarkTime: boolean): void {
     this.clearGroup(this.buildingGroup);
     this.clearGroup(this.particleGroup);
     this.fireParticles = [];
@@ -561,13 +586,14 @@ export class VoxelScene {
 
     const unitBox = new THREE.BoxGeometry(1, 1, 1);
 
-    for (const b of state.buildings) {
+    for (const b of getActiveBuildings(state)) {
       const meta = this.tiles[b.tx]?.[b.tz];
-      const baseY = meta ? meta.yTop : 0.95;
+      const baseY = b.type === 'log_bridge' ? (b.tx <= 7 ? 0.66 : 0.48) : meta ? meta.yTop : 0.96;
       const wx = b.tx - HALF + 0.5;
       const wz = b.tz - HALF + 0.5;
-      const g = buildMicroVoxelStation(b.type, state, this.mats);
+      const g = buildMicroVoxelStation(b.type, state, this.mats, isDarkTime);
       g.position.set(wx, baseY, wz);
+      g.rotation.y = (b.rot ?? 0) * (Math.PI / 2);
       g.traverse((obj) => {
         if (obj instanceof THREE.Mesh) {
           obj.userData = { clickKind: 'station', building: b };
@@ -575,31 +601,39 @@ export class VoxelScene {
       });
       this.buildingGroup.add(g);
 
-      if ((b.type === 'hearth' && state.hearthLit) || b.type === 'pit_kiln' || b.type === 'copper_furnace' || b.type === 'pit_house') {
-        if (b.type !== 'pit_house') {
+      if ((b.type === 'hearth' && state.hearthLit) || b.type === 'tar_pit' || b.type === 'shelter' || b.type === 'hide_rack') {
+        if (b.type === 'hearth' && state.hearthLit) {
           this.fireLight.position.set(wx, baseY + 1.35, wz);
-          this.fireLight.intensity = 2.6;
+          this.fireLight.intensity = isDarkTime ? 3.8 : 2.2;
         }
-        const count = b.type === 'pit_house' ? 4 : 7;
+        const count = b.type === 'shelter' || b.type === 'hide_rack' ? 3 : 6;
         for (let i = 0; i < count; i++) {
-          const isSmoke = b.type === 'pit_house' || i >= 3;
+          const isSmoke = b.type === 'shelter' || b.type === 'hide_rack' || i >= 3;
           const mat = isSmoke
-            ? new THREE.MeshStandardMaterial({ color: 0xf4f7fa, transparent: true, opacity: 0.78, roughness: 1 })
+            ? new THREE.MeshStandardMaterial({ color: 0xf4f7fa, transparent: true, opacity: 0.76, roughness: 1 })
             : i % 2 === 0
               ? this.mats.ember
               : this.mats.resin;
           const p = new THREE.Mesh(unitBox, mat);
-          const sz = isSmoke ? 0.2 : 0.14;
+          const sz = isSmoke ? 0.19 : 0.13;
           p.scale.set(sz, sz, sz);
-          const py = baseY + (b.type === 'pit_house' ? 1.95 : b.type === 'pit_kiln' ? 1.2 : 0.42);
-          const ox = b.type === 'pit_house' ? -0.48 : (Math.random() - 0.5) * 0.24;
-          const oz = b.type === 'pit_house' ? -0.26 : (Math.random() - 0.5) * 0.24;
+          const py =
+            baseY +
+            (b.type === 'shelter'
+              ? 1.9
+              : b.type === 'tar_pit'
+                ? 0.92
+                : b.type === 'hide_rack'
+                  ? 0.42
+                  : 0.42);
+          const ox = b.type === 'shelter' ? -0.48 : (Math.random() - 0.5) * 0.22;
+          const oz = b.type === 'shelter' ? -0.26 : (Math.random() - 0.5) * 0.22;
           p.position.set(wx + ox, py, wz + oz);
           this.particleGroup.add(p);
           this.fireParticles.push({
             mesh: p,
             baseY: py,
-            speed: isSmoke ? 0.5 + Math.random() * 0.3 : 0.95 + Math.random() * 0.45,
+            speed: isSmoke ? 0.48 + Math.random() * 0.28 : 0.95 + Math.random() * 0.42,
             phase: Math.random() * Math.PI * 2,
             isSmoke,
           });
@@ -611,14 +645,20 @@ export class VoxelScene {
   private getSurfaceYAtWorld(wx: number, wz: number): number {
     const tx = Math.max(0, Math.min(GRID - 1, Math.floor(wx + HALF)));
     const tz = Math.max(0, Math.min(GRID - 1, Math.floor(wz + HALF)));
-    return this.tiles[tx]?.[tz]?.yTop ?? 0.95;
+    if (this.latestState) {
+      const bridge = getActiveBuildings(this.latestState).find(
+        (b) => b.type === 'log_bridge' && b.tx === tx && b.tz === tz
+      );
+      if (bridge) return (tx <= 7 ? 0.66 : 0.48) + 0.22;
+    }
+    return this.tiles[tx]?.[tz]?.yTop ?? 0.96;
   }
 
   private movePioneerNear(wx: number, wz: number): void {
     const candidates: Array<[number, number]> = [
-      [wx - 0.9, wz + 0.85],  // screen-left (south-west)
-      [wx - 1.05, wz - 0.25], // screen-upper-left (north-west)
-      [wx + 0.85, wz - 0.9],  // screen-right (north-east)
+      [wx - 0.9, wz + 0.85],
+      [wx - 1.05, wz - 0.25],
+      [wx + 0.85, wz - 0.9],
     ];
     let chosenX = candidates[0][0];
     let chosenZ = candidates[0][1];
@@ -663,13 +703,19 @@ export class VoxelScene {
       return;
     }
     const data = hit.object.userData;
-    if (data.clickKind === 'tile' && data.surface !== 'water' && data.surface !== 'waterfall') {
+    if (data.clickKind === 'tile') {
       const wx = data.tx - HALF + 0.5;
       const wz = data.tz - HALF + 0.5;
       this.hoverOutline.position.set(wx, data.yTop + 0.14, wz);
       this.hoverOutline.visible = true;
-      this.renderer.domElement.style.cursor = this.buildMode ? 'crosshair' : 'pointer';
-    } else if (data.clickKind === 'station' || data.clickKind === 'natural') {
+      this.renderer.domElement.style.cursor = this.buildMode || this.moveMode ? 'crosshair' : 'pointer';
+    } else if (data.clickKind === 'water_slab' && (this.buildMode || this.moveMode)) {
+      const tx = Math.max(0, Math.min(GRID - 1, Math.floor(hit.point.x + HALF)));
+      const tz = Math.max(7, Math.min(9, Math.floor(hit.point.z + HALF)));
+      this.hoverOutline.position.set(tx - HALF + 0.5, (tx <= 7 ? 0.68 : 0.5) + 0.14, tz - HALF + 0.5);
+      this.hoverOutline.visible = true;
+      this.renderer.domElement.style.cursor = 'crosshair';
+    } else if (data.clickKind === 'station' || data.clickKind === 'natural' || data.clickKind === 'water_slab') {
       this.hoverOutline.visible = false;
       this.renderer.domElement.style.cursor = 'pointer';
     } else {
@@ -683,11 +729,27 @@ export class VoxelScene {
     const hit = this.getRaycastHit(e.clientX, e.clientY);
     if (!hit) return;
     const data = hit.object.userData;
-    if (data.clickKind === 'station') {
+
+    if (data.clickKind === 'station' && !this.moveMode) {
       this.onClickCallback({ kind: 'station', building: data.building as PlacedBuilding });
-    } else if (data.clickKind === 'natural') {
+    } else if (data.clickKind === 'water_slab') {
+      if (this.buildMode || this.moveMode) {
+        const tx = Math.max(0, Math.min(GRID - 1, Math.floor(hit.point.x + HALF)));
+        const tz = Math.max(7, Math.min(9, Math.floor(hit.point.z + HALF)));
+        this.onClickCallback({
+          kind: 'empty_tile',
+          tx,
+          tz,
+          isWater: true,
+          screenX: e.clientX,
+          screenY: e.clientY,
+        });
+      } else {
+        this.onClickCallback({ kind: 'natural', zone: 'river' });
+      }
+    } else if (data.clickKind === 'natural' && !this.moveMode) {
       this.onClickCallback({ kind: 'natural', zone: data.zone as GatherZone });
-    } else if (data.clickKind === 'tile' && data.surface !== 'water' && data.surface !== 'waterfall') {
+    } else if (data.clickKind === 'tile') {
       const wx = data.tx - HALF + 0.5;
       const wz = data.tz - HALF + 0.5;
       this.movePioneerNear(wx, wz);
@@ -695,6 +757,7 @@ export class VoxelScene {
         kind: 'empty_tile',
         tx: data.tx as number,
         tz: data.tz as number,
+        isWater: false,
         screenX: e.clientX,
         screenY: e.clientY,
       });
@@ -715,12 +778,12 @@ export class VoxelScene {
 
   private spawnDust(x: number, y: number, z: number): void {
     const m = new THREE.Mesh(
-      new THREE.BoxGeometry(0.12, 0.12, 0.12),
-      new THREE.MeshBasicMaterial({ color: 0xe3dac6, transparent: true, opacity: 0.72 })
+      new THREE.BoxGeometry(0.11, 0.11, 0.11),
+      new THREE.MeshBasicMaterial({ color: 0xeae2d0, transparent: true, opacity: 0.7 })
     );
-    m.position.set(x, y + 0.08, z);
+    m.position.set(x, y + 0.07, z);
     this.rootGroup.add(m);
-    this.dustParticles.push({ mesh: m, life: 0.5 });
+    this.dustParticles.push({ mesh: m, life: 0.45 });
   }
 
   private animate = (): void => {
@@ -730,7 +793,6 @@ export class VoxelScene {
     this.lastFrameTime = now;
     const sec = now * 0.001;
 
-    // Smooth camera lerp
     this.camTarget.lerp(this.camDesiredTarget, Math.min(1, dt * 6));
     this.camZoom += (this.camDesiredZoom - this.camZoom) * Math.min(1, dt * 6);
     this.camera.zoom = this.camZoom;
@@ -738,34 +800,33 @@ export class VoxelScene {
     this.camera.lookAt(this.camTarget);
     this.camera.updateProjectionMatrix();
 
-    // Autonomous hopping pioneer
     const dx = this.pioneerTarget.x - this.pioneerPos.x;
     const dz = this.pioneerTarget.z - this.pioneerPos.z;
     const dist = Math.hypot(dx, dz);
     const groundY = this.getSurfaceYAtWorld(this.pioneerPos.x, this.pioneerPos.z);
 
     if (dist > 0.08) {
-      const speed = 2.2;
+      const speed = 2.1;
       const step = Math.min(dist, speed * dt);
       this.pioneerPos.x += (dx / dist) * step;
       this.pioneerPos.z += (dz / dist) * step;
       this.pioneerYaw = Math.atan2(dx, dz);
       this.walkClock += dt * 11;
-      const hop = Math.abs(Math.sin(this.walkClock)) * 0.14;
+      const hop = Math.abs(Math.sin(this.walkClock)) * 0.13;
       this.pioneerGroup.position.set(this.pioneerPos.x, groundY + hop, this.pioneerPos.z);
       this.pioneerGroup.rotation.y = this.pioneerYaw;
       if (this.pioneerLeftLeg && this.pioneerRightLeg && this.pioneerLeftArm && this.pioneerRightArm) {
-        const swing = Math.sin(this.walkClock) * 0.48;
+        const swing = Math.sin(this.walkClock) * 0.46;
         this.pioneerLeftLeg.rotation.x = swing;
         this.pioneerRightLeg.rotation.x = -swing;
-        this.pioneerLeftArm.rotation.x = -swing * 0.72;
-        this.pioneerRightArm.rotation.x = swing * 0.72;
+        this.pioneerLeftArm.rotation.x = -swing * 0.7;
+        this.pioneerRightArm.rotation.x = swing * 0.7;
       }
-      if (Math.random() < dt * 7) {
+      if (Math.random() < dt * 6) {
         this.spawnDust(this.pioneerPos.x, groundY, this.pioneerPos.z);
       }
     } else {
-      this.pioneerGroup.position.set(this.pioneerPos.x, groundY + Math.sin(sec * 2.5) * 0.018, this.pioneerPos.z);
+      this.pioneerGroup.position.set(this.pioneerPos.x, groundY + Math.sin(sec * 2.4) * 0.016, this.pioneerPos.z);
       if (this.focusLookAt) {
         this.pioneerYaw = Math.atan2(
           this.focusLookAt.x - this.pioneerPos.x,
@@ -776,44 +837,51 @@ export class VoxelScene {
       this.wanderTimer -= dt;
       if (this.wanderTimer <= 0 && !this.isZoomedDetail) {
         this.wanderTimer = 3.2 + Math.random() * 3.5;
-        const safeZ = Math.random() < 0.45 ? 3 + Math.random() * 2.2 : 10.2 + Math.random() * 3.2;
-        const safeX = 3 + Math.random() * 9.5;
-        const wx = safeX - HALF + 0.5;
-        const wz = safeZ - HALF + 0.5;
-        this.pioneerTarget.set(wx, this.getSurfaceYAtWorld(wx, wz), wz);
+        // Pioneer loves visiting placed benches, galleries, or strolling across a log bridge!
+        const placed = this.latestState ? getActiveBuildings(this.latestState) : [];
+        const spots = placed.filter((b) => b.type === 'log_bench' || b.type === 'ochre_gallery' || b.type === 'log_bridge');
+        if (spots.length > 0 && Math.random() < 0.5) {
+          const pickB = spots[Math.floor(Math.random() * spots.length)];
+          const wx = pickB.tx - HALF + 0.5;
+          const wz = pickB.tz - HALF + 0.5;
+          this.pioneerTarget.set(wx, this.getSurfaceYAtWorld(wx, wz), wz);
+        } else {
+          const safeZ = Math.random() < 0.45 ? 3 + Math.random() * 2.2 : 10.6 + Math.random() * 2.8;
+          const safeX = 3 + Math.random() * 9.5;
+          const wx = safeX - HALF + 0.5;
+          const wz = safeZ - HALF + 0.5;
+          this.pioneerTarget.set(wx, this.getSurfaceYAtWorld(wx, wz), wz);
+        }
       }
     }
 
-    // Foot dust fade
     for (let i = this.dustParticles.length - 1; i >= 0; i--) {
       const dp = this.dustParticles[i];
       dp.life -= dt;
-      dp.mesh.position.y += dt * 0.35;
-      dp.mesh.scale.setScalar(Math.max(0.01, dp.life * 1.6));
+      dp.mesh.position.y += dt * 0.32;
+      dp.mesh.scale.setScalar(Math.max(0.01, dp.life * 1.5));
       if (dp.life <= 0) {
         this.rootGroup.remove(dp.mesh);
         this.dustParticles.splice(i, 1);
       }
     }
 
-    // Water ripples & waterfall spray
     for (const wm of this.waterMeshes) {
       wm.mesh.position.y = wm.baseY + Math.sin(sec * 2.0) * 0.008;
     }
     for (const wp of this.waterfallParticles) {
       const t = (sec * 1.8 + wp.phase) % 1;
-      wp.mesh.position.set(wp.baseX + t * 0.25, wp.baseY + Math.sin(t * Math.PI) * 0.24, wp.baseZ);
-      wp.mesh.scale.setScalar(0.14 * (1 - t * 0.6));
+      wp.mesh.position.set(wp.baseX + t * 0.25, wp.baseY + Math.sin(t * Math.PI) * 0.22, wp.baseZ);
+      wp.mesh.scale.setScalar(0.11 * (1 - t * 0.55));
     }
 
-    // Fire & smoke
     for (const fp of this.fireParticles) {
       const cycle = ((sec * fp.speed + fp.phase) % 1.4) / 1.4;
-      fp.mesh.position.y = fp.baseY + cycle * (fp.isSmoke ? 1.55 : 0.6);
-      fp.mesh.scale.setScalar(fp.isSmoke ? 0.16 + cycle * 0.18 : 0.16 * (1 - cycle * 0.55));
+      fp.mesh.position.y = fp.baseY + cycle * (fp.isSmoke ? 1.5 : 0.58);
+      fp.mesh.scale.setScalar(fp.isSmoke ? 0.15 + cycle * 0.17 : 0.15 * (1 - cycle * 0.5));
     }
     if (this.fireLight.intensity > 0) {
-      this.fireLight.intensity = 2.5 + Math.sin(sec * 15) * 0.3;
+      this.fireLight.intensity = (this.lastDarkTime ? 3.8 : 2.2) + Math.sin(sec * 14) * 0.28;
     }
 
     this.renderer.render(this.scene, this.camera);

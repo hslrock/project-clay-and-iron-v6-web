@@ -1,58 +1,53 @@
 import { describe, it, expect } from 'vitest';
-import { createGatherBoard, revealCell, toggleFlag } from '../src/puzzles/minesweeper';
+import { createGatherBoard, getUnbankedSlotCount, revealCell, toggleFlag } from '../src/puzzles/minesweeper';
 import { applyNonogramAction, createNonogramState, NONOGRAM_PATTERNS } from '../src/puzzles/nonogram';
 import {
   addItem,
-  advanceResearch,
   createInitialState,
   createShowcaseHomesteadState,
   evaluateEurekas,
-  getCharcoalStatus,
-  getKilnMoisturePercent,
-  getPioneerStage,
-  getRettingPercent,
+  getActiveBuildings,
+  getBagSlotCapacity,
+  getInsightPerHour,
+  getJobPercent,
   MS_PER_HOUR,
   placeBuilding,
+  removeBuildingWithRefund,
+  rotateBuilding,
+  syncInsightResearch,
 } from '../src/state/gameState';
 import { UI_TEXT } from '../src/i18n';
+import { TECH_NODES } from '../src/data/techTree';
 
-describe('Project Clay & Iron v6.0 Core Engines', () => {
-  it('starts on Day 1 with empty plot (zero buildings) and Korean default language', () => {
-    const s = createInitialState(1_700_000_000_000);
+describe('Project Clay & Iron v6.0 Paleolithic Cozy Craft & Diorama Engines', () => {
+  it('starts on empty Day 1 riverbank island with Korean default, 12 Paleolithic techs, and base 2⚡/h Insight', () => {
+    const t0 = 1_700_000_000_000;
+    const s = createInitialState(t0);
     expect(s.lang).toBe('ko');
-    expect(s.buildings.length).toBe(0);
-    expect(Object.keys(s.inventory).length).toBe(0);
+    expect(TECH_NODES.length).toBe(12);
+    expect(getActiveBuildings(s).length).toBe(0);
+    expect(getInsightPerHour(s, t0)).toBe(2);
+    expect(getBagSlotCapacity(s)).toBe(4);
   });
 
-  it('Minesweeper guarantees safe first click and consumes real timber props in quarry', () => {
-    const board = createGatherBoard('mine');
-    const ctx = {
-      hasScraper: true,
-      hasAxe: true,
-      hasGroundAxe: false,
-      hasCopperAxe: false,
-      weather: 'clear' as const,
-      season: 'spring' as const,
-    };
-    const res = revealCell(board, 3, 3, ctx, () => 0.25);
-    expect(res.hitHazard).toBe(false);
+  it('5x5 Minesweeper guarantees safe 3x3 first click, respects slot capacity, and handles flags stress-free', () => {
+    const board = createGatherBoard('river');
+    expect(board.rows).toBe(5);
+    expect(board.cols).toBe(5);
+    const res = revealCell(board, 2, 2, { hasScraper: false, hasHandaxe: false, hasHarpoon: false }, 4, () => 0.2);
+    expect(res.hitSlip).toBe(false);
     expect(res.newlyRevealed).toBeGreaterThan(0);
+    expect(getUnbankedSlotCount(board)).toBeLessThanOrEqual(4);
 
-    // No props -> blocked
-    const denied = toggleFlag(board, 0, 0, 0);
-    expect(denied.changed).toBe(false);
-    expect(denied.reason).toBe('no_props');
-
-    // With prop -> consumes 1
-    const ok = toggleFlag(board, 0, 0, 2);
-    expect(ok.changed).toBe(true);
-    expect(ok.propDelta).toBe(-1);
+    expect(toggleFlag(board, 0, 0)).toBe(true);
+    expect(board.cells[0][0].flagged).toBe(true);
   });
 
-  it('Nonogram solves flint scraper and respects 310C sand-bath +1 mistake tolerance', () => {
+  it('5x5 Nonogram crafts Paleolithic artifacts and grants +1 tolerance with 310C sand-bath heat treatment', () => {
     const cold = createNonogramState('flint_scraper', false);
     const heated = createNonogramState('flint_scraper', true);
-    expect(heated.maxMistakes).toBe(cold.maxMistakes + 1);
+    expect(cold.maxMistakes).toBe(3);
+    expect(heated.maxMistakes).toBe(4);
 
     const pat = NONOGRAM_PATTERNS.flint_scraper;
     let solved = false;
@@ -68,52 +63,55 @@ describe('Project Clay & Iron v6.0 Core Engines', () => {
     expect(heated.status).toBe('solved');
   });
 
-  it('triggers +50% Eureka boost on physical discovery and unlocks building placement', () => {
-    const now = 1_700_000_000_000;
-    const s = createInitialState(now);
-    addItem(s, 'flint_raw', 1);
-    const eurekas = evaluateEurekas(s, now);
-    expect(eurekas).toContain('lithic_percussion');
-    expect(s.techs.lithic_percussion.progress).toBe(50);
-
-    advanceResearch(s, 'lithic_percussion', 50);
-    expect(s.techs.lithic_percussion.completed).toBe(true);
-
-    addItem(s, 'sticks', 2);
-    addItem(s, 'quartzite', 1);
-    expect(placeBuilding(s, 'workbench', 4, 3)).toBe(true);
-    expect(s.buildings.length).toBe(1);
-  });
-
-  it('tracks real-time Bast Retting (including >100% rot), Pottery drying, and 18h Charcoal cooling', () => {
+  it('advances active tech automatically via Camp Insight (⚡/h) and jumps +50% on Eureka boost', () => {
     const t0 = 1_700_000_000_000;
     const s = createInitialState(t0);
-    s.retting = { startedAtMs: t0, durationOptimalMs: 12 * MS_PER_HOUR, scraped: false, sTwisted: false, zPlied: false };
-    s.kiln = { clayType: 'fine', temperAdded: true, burnished: true, dryingStartedAtMs: t0, firingTempC: 25, firingState: 'drying' };
-    s.charcoal = { startedAtMs: t0, phase: 'sealed' };
+    // Eureka (+50% = 2⚡ out of 4⚡)
+    addItem(s, 'flint_raw', 1);
+    addItem(s, 'quartzite', 1);
+    const res = evaluateEurekas(s);
+    expect(res.eurekas).toContain('oldowan_knapping');
+    expect(s.techs.oldowan_knapping.insight).toBe(2);
 
-    expect(getRettingPercent(s, t0 + 12 * MS_PER_HOUR)).toBe(85);
-    expect(getRettingPercent(s, t0 + 16 * MS_PER_HOUR)).toBeGreaterThan(100);
-    expect(getKilnMoisturePercent(s, t0 + 12 * MS_PER_HOUR)).toBeLessThanOrEqual(15);
-    expect(getCharcoalStatus(s, t0 + 10 * MS_PER_HOUR).phase).toBe('carbonizing');
-    expect(getCharcoalStatus(s, t0 + 15 * MS_PER_HOUR).phase).toBe('cooling');
-    expect(getCharcoalStatus(s, t0 + 19 * MS_PER_HOUR).phase).toBe('ready');
+    // 1 real hour at 2⚡/h completes remaining 2⚡!
+    s.timeOffsetMs += MS_PER_HOUR;
+    const done = syncInsightResearch(s, t0);
+    expect(done).toContain('oldowan_knapping');
+    expect(s.techs.oldowan_knapping.completed).toBe(true);
   });
 
-  it('has complete Korean and English translations for every UI key', () => {
+  it('supports camp decorating placement, 90-degree rotation, and 100% material refund on demolish', () => {
+    const t0 = 1_700_000_000_000;
+    const s = createInitialState(t0);
+    addItem(s, 'quartzite', 1);
+    expect(placeBuilding(s, 'stone_cairn', 5, 5, 0, false)).toBe(true);
+    expect(s.inventory.quartzite ?? 0).toBe(0);
+
+    const b = getActiveBuildings(s)[0];
+    expect(rotateBuilding(s, b.id)).toBe(true);
+    expect(b.rot).toBe(1);
+
+    expect(removeBuildingWithRefund(s, b.id)).toBe(true);
+    expect(getActiveBuildings(s).length).toBe(0);
+    expect(s.inventory.quartzite).toBe(1);
+  });
+
+  it('caps stress-free ripening jobs cleanly at 100% with zero rot even after 24h', () => {
+    const t0 = 1_700_000_000_000;
+    const s = createInitialState(t0);
+    s.retting = { startedAtMs: t0, durationMs: 2 * MS_PER_HOUR };
+    expect(getJobPercent(s.retting, s, t0 + MS_PER_HOUR)).toBe(50);
+    expect(getJobPercent(s.retting, s, t0 + 24 * MS_PER_HOUR)).toBe(100);
+  });
+
+  it('builds deterministic decorated showcase homestead with bridges, lamps, and complete translations', () => {
+    const t0 = 1_700_000_000_000;
+    const s = createShowcaseHomesteadState(t0);
+    expect(getActiveBuildings(s).length).toBeGreaterThanOrEqual(15);
+    expect(getInsightPerHour(s, t0)).toBeGreaterThanOrEqual(10);
     for (const [k, v] of Object.entries(UI_TEXT)) {
       expect(v.ko.trim().length, `Missing KO for ${k}`).toBeGreaterThan(0);
       expect(v.en.trim().length, `Missing EN for ${k}`).toBeGreaterThan(0);
     }
-  });
-
-  it('builds deterministic Stage 2 showcase homestead state with 7 stations and ~78% retting', () => {
-    const t0 = 1_700_000_000_000;
-    const s = createShowcaseHomesteadState(t0);
-    expect(getPioneerStage(s)).toBe(2);
-    expect(s.buildings.length).toBe(7);
-    const pct = getRettingPercent(s, t0);
-    expect(pct).toBeGreaterThanOrEqual(75);
-    expect(pct).toBeLessThanOrEqual(80);
   });
 });
