@@ -105,16 +105,18 @@ export class VoxelScene {
     this.renderer.setSize(container.clientWidth || 1280, container.clientHeight || 720);
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.06;
+    this.renderer.toneMappingExposure = 1.08;
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     container.appendChild(this.renderer.domElement);
 
-    // Rich 3-point sunlit diorama lighting matching the canonical voxel art anchor
-    this.hemiLight = new THREE.HemisphereLight(0xdff1ff, 0x6c5742, 0.85);
+    // Bright pastel studio GI lighting (eliminates dark muddy shadows)
+    this.scene.add(new THREE.AmbientLight(0xfffaf0, 0.52));
+
+    this.hemiLight = new THREE.HemisphereLight(0xf2f8ff, 0xd8c7b0, 0.92);
     this.scene.add(this.hemiLight);
 
-    this.sunLight = new THREE.DirectionalLight(0xfff1d6, 1.55);
+    this.sunLight = new THREE.DirectionalLight(0xfff6e3, 1.28);
     this.sunLight.position.set(16, 28, 10);
     this.sunLight.castShadow = true;
     this.sunLight.shadow.mapSize.set(2048, 2048);
@@ -126,10 +128,10 @@ export class VoxelScene {
     this.sunLight.shadow.camera.top = d;
     this.sunLight.shadow.camera.bottom = -d;
     this.sunLight.shadow.bias = -0.0004;
-    this.sunLight.shadow.normalBias = 0.03;
+    this.sunLight.shadow.normalBias = 0.025;
     this.scene.add(this.sunLight);
 
-    this.rimLight = new THREE.DirectionalLight(0xaad2f2, 0.42);
+    this.rimLight = new THREE.DirectionalLight(0xd4e9ff, 0.48);
     this.rimLight.position.set(-16, 12, -14);
     this.scene.add(this.rimLight);
 
@@ -228,50 +230,42 @@ export class VoxelScene {
       this.hemiLight.intensity = 0.98;
     } else if (season === 'winter') {
       el.style.background = 'linear-gradient(155deg, #98adc2 0%, #c0d0de 52%, #e0e8ef 100%)';
-      this.sunLight.intensity = 1.28;
+      this.sunLight.intensity = 1.2;
       this.sunLight.color.setHex(0xedf5ff);
     } else if (season === 'autumn') {
-      el.style.background = 'linear-gradient(155deg, #d7ceba 0%, #e8dcc4 52%, #f2e8d4 100%)';
-      this.sunLight.intensity = 1.52;
-      this.sunLight.color.setHex(0xffe5bd);
+      el.style.background = 'linear-gradient(155deg, #dfd4be 0%, #ede2cc 52%, #f4ecd9 100%)';
+      this.sunLight.intensity = 1.28;
+      this.sunLight.color.setHex(0xffe8c6);
     } else {
-      el.style.background = 'linear-gradient(155deg, #c6dde5 0%, #dfe9e5 50%, #f0ede0 100%)';
-      this.sunLight.intensity = 1.55;
-      this.sunLight.color.setHex(0xfff1d6);
+      el.style.background = 'linear-gradient(160deg, #d7e5ec 0%, #eae8df 52%, #f4efe4 100%)';
+      this.sunLight.intensity = 1.28;
+      this.sunLight.color.setHex(0xfff6e3);
     }
   }
 
-  /** Organic 16x16 floating riverbank layout matching image.png: curved S-bend river, 1-step waterfall, terraced hill & clay banks */
+  /** Clean architectural 16x16 floating riverbank layout: sleek axis-aligned river channel, 1-step waterfall, smooth terraces */
   private initTileLayout(): void {
     this.tiles = [];
     for (let tx = 0; tx < GRID; tx++) {
       const col: TileMeta[] = [];
       for (let tz = 0; tz < GRID; tz++) {
-        // Gentle curved diagonal/horizontal river center
-        const riverCenter = 7.4 + Math.sin((tx / GRID) * Math.PI * 1.15) * 1.15;
-        const distFromRiver = Math.abs(tz - riverCenter);
-
         let surface: TileMeta['surface'] = 'grass';
-        let yTop = 0.95;
-        let waterLevel = 0.52;
+        let yTop = 0.96;
+        let waterLevel = 0.68;
 
-        if (distFromRiver <= 1.28) {
+        if (tz >= 7 && tz <= 9) {
           surface = tx === 7 ? 'waterfall' : 'water';
-          waterLevel = tx <= 7 ? 0.68 : 0.42;
+          waterLevel = tx <= 7 ? 0.68 : 0.48;
           yTop = waterLevel;
-        } else if (distFromRiver <= 2.2) {
+        } else if (tz === 6 || tz === 10) {
           surface = 'clay_bank';
-          yTop = tx <= 7 ? 0.92 : 0.84;
-        } else if (tx <= 5 && tz <= 4 && tx + tz <= 7) {
-          // Elevated back-left forested rocky terrace (matches image.png!)
-          yTop = tx <= 3 && tz <= 2 ? 1.65 : 1.3;
-          surface = tx === 3 && tz === 2 ? 'rock' : 'grass';
-        } else if (tx >= 11 && tz <= 4) {
-          yTop = 1.22;
-        } else if (tz === 10 && tx >= 4 && tx <= 11) {
-          // Subtle worn footpath along the camp clearing
-          surface = 'path';
-          yTop = 0.93;
+          yTop = tx <= 7 ? 0.84 : 0.78;
+        } else if (tx <= 5 && tz <= 4 && tx + tz <= 6) {
+          yTop = tx <= 2 && tz <= 2 ? 1.55 : 1.26;
+          surface = 'grass';
+        } else if (tx >= 12 && tz <= 4) {
+          yTop = 1.18;
+          surface = 'grass';
         }
 
         col.push({ tx, tz, surface, yTop, waterLevel });
@@ -293,6 +287,9 @@ export class VoxelScene {
     this.waterfallParticles = [];
 
     const unitBox = new THREE.BoxGeometry(1, 1, 1);
+    const riverBedMat = new THREE.MeshStandardMaterial({ color: 0x6296ab, roughness: 0.85 });
+    const tuftDarkMat = new THREE.MeshStandardMaterial({ color: season === 'winter' ? 0xd0dce5 : season === 'autumn' ? 0xb58d46 : 0x86ad4c, roughness: 0.85 });
+    const tuftLightMat = new THREE.MeshStandardMaterial({ color: season === 'winter' ? 0xe5edf2 : season === 'autumn' ? 0xcba152 : 0x98bf5c, roughness: 0.85 });
 
     for (let tx = 0; tx < GRID; tx++) {
       for (let tz = 0; tz < GRID; tz++) {
@@ -300,14 +297,14 @@ export class VoxelScene {
         const wx = tx - HALF + 0.5;
         const wz = tz - HALF + 0.5;
 
-        // Bottom stratified grey bedrock slab
+        // Bottom clean stepped stone bedrock slab
         const rock = new THREE.Mesh(unitBox, this.mats.bedrockCutaway);
         rock.scale.set(1, 0.85, 1);
         rock.position.set(wx, -1.05, wz);
         rock.receiveShadow = true;
         this.terrainGroup.add(rock);
 
-        // Middle stratified earth cutaway with varied roots & pebbles (no repetitive tiling)
+        // Middle clean stepped earth cutaway variants
         const dirtMat = this.mats.dirtCutawayVariants[(tx * 3 + tz * 7) % this.mats.dirtCutawayVariants.length];
         const dirt = new THREE.Mesh(unitBox, dirtMat);
         dirt.scale.set(1, 0.95, 1);
@@ -316,8 +313,8 @@ export class VoxelScene {
         this.terrainGroup.add(dirt);
 
         if (meta.surface === 'water' || meta.surface === 'waterfall') {
-          // Cobble riverbed
-          const bed = new THREE.Mesh(unitBox, this.mats.stoneDark);
+          // Bright clean teal-stone riverbed so translucent water glows turquoise
+          const bed = new THREE.Mesh(unitBox, riverBedMat);
           bed.scale.set(1, 0.16, 1);
           bed.position.set(wx, 0.16, wz);
           bed.receiveShadow = true;
@@ -325,7 +322,17 @@ export class VoxelScene {
 
           const isFall = meta.surface === 'waterfall';
           const waterH = Math.max(0.24, meta.waterLevel - 0.16);
-          const water = new THREE.Mesh(unitBox, isFall ? this.mats.waterFoam : this.mats.water);
+          const waterMat = isFall ? this.mats.waterFoam : this.mats.water;
+
+          // Hide internal vertical faces between adjacent same-level water tiles to eliminate grid lines!
+          const nextXLower = tx < GRID - 1 && (this.tiles[tx + 1][tz].waterLevel < meta.waterLevel || (this.tiles[tx + 1][tz].surface !== 'water' && this.tiles[tx + 1][tz].surface !== 'waterfall'));
+          const matPosX = tx === GRID - 1 || nextXLower ? waterMat : this.mats.invisible;
+          const matNegX = tx === 0 ? waterMat : this.mats.invisible;
+          const matPosZ = tz === GRID - 1 ? waterMat : this.mats.invisible;
+          const matNegZ = tz === 0 ? waterMat : this.mats.invisible;
+
+          // BoxGeometry face order: [+x, -x, +y, -y, +z, -z]
+          const water = new THREE.Mesh(unitBox, [matPosX, matNegX, waterMat, this.mats.invisible, matPosZ, matNegZ]);
           water.scale.set(1, waterH, 1);
           water.position.set(wx, 0.16 + waterH / 2, wz);
           water.receiveShadow = true;
@@ -334,21 +341,29 @@ export class VoxelScene {
           this.waterMeshes.push({ mesh: water, baseY: water.position.y });
           this.tileMeshes.push(water);
 
-          // Waterfall cascade foam blocks & animated spray cubes!
+          // Cute white sparkle cubes on clear water surface
+          if (!isFall && ((tx === 3 && tz === 8) || (tx === 5 && tz === 7) || (tx === 10 && tz === 8) || (tx === 13 && tz === 9))) {
+            const spk = new THREE.Mesh(unitBox, this.mats.waterFoam);
+            spk.scale.set(0.14, 0.04, 0.14);
+            spk.position.set(wx + (tx % 2 === 0 ? 0.12 : -0.14), meta.waterLevel + 0.025, wz + (tz % 2 === 0 ? -0.1 : 0.1));
+            this.terrainGroup.add(spk);
+          }
+
+          // Waterfall cascade foam blocks & animated spray cubes
           if (isFall) {
             const drop = new THREE.Mesh(unitBox, this.mats.waterFoam);
-            drop.scale.set(0.28, 0.36, 0.98);
-            drop.position.set(wx + 0.44, 0.52, wz);
+            drop.scale.set(0.24, 0.28, 1.0);
+            drop.position.set(wx + 0.44, 0.56, wz);
             this.terrainGroup.add(drop);
 
             for (let k = 0; k < 2; k++) {
               const spray = new THREE.Mesh(unitBox, this.mats.waterFoam);
-              spray.scale.set(0.14, 0.14, 0.14);
-              const sx = wx + 0.56 + (k - 0.5) * 0.18;
-              const sz = wz + (k - 0.5) * 0.35;
-              spray.position.set(sx, 0.45, sz);
+              spray.scale.set(0.12, 0.12, 0.12);
+              const sx = wx + 0.56 + (k - 0.5) * 0.16;
+              const sz = wz + (k - 0.5) * 0.34;
+              spray.position.set(sx, 0.5, sz);
               this.terrainGroup.add(spray);
-              this.waterfallParticles.push({ mesh: spray, baseX: sx, baseY: 0.45, baseZ: sz, phase: k * 2.1 + tz });
+              this.waterfallParticles.push({ mesh: spray, baseX: sx, baseY: 0.5, baseZ: sz, phase: k * 2.1 + tz });
             }
           }
         } else {
@@ -372,25 +387,36 @@ export class VoxelScene {
           this.terrainGroup.add(top);
           this.tileMeshes.push(top);
 
-          // Scatter tiny micro-voxel grass blades, wildflowers, or riverbank pebbles for organic richness!
+          // Cute 3-blade grass tufts & occasional tiny smooth light-grey pebbles
           const hash = Math.sin(tx * 12.9898 + tz * 78.233) * 43758.5453;
           const frac = hash - Math.floor(hash);
-          if (meta.surface === 'grass' && frac > 0.72 && !(tx <= 3 && tz <= 3)) {
-            const blade = new THREE.Mesh(unitBox, frac > 0.88 ? this.mats.pineLeafB : this.mats.pineLeafA);
-            blade.scale.set(0.12, 0.2, 0.12);
-            blade.position.set(wx + (frac - 0.8) * 1.4, meta.yTop + 0.1, wz - (frac - 0.75) * 1.2);
-            blade.castShadow = true;
-            this.terrainGroup.add(blade);
-            if (frac > 0.93 && season !== 'winter') {
-              const flw = new THREE.Mesh(unitBox, this.mats.resin);
-              flw.scale.set(0.09, 0.09, 0.09);
-              flw.position.set(blade.position.x, meta.yTop + 0.22, blade.position.z);
-              this.terrainGroup.add(flw);
+          const keepClear =
+            (tx === 8 && tz === 2) ||
+            (tx === 6 && tz === 4) ||
+            (tx === 10 && tz === 4) ||
+            (tx === 12 && tz === 4) ||
+            (tx === 7 && tz === 10) ||
+            (tx === 4 && tz === 13) ||
+            (tx === 9 && tz === 14);
+          if (meta.surface === 'grass' && !keepClear && frac > 0.82 && !(tx <= 3 && tz <= 3)) {
+            const ox = wx + (frac - 0.9) * 1.4;
+            const oz = wz - (frac - 0.88) * 1.1;
+            const offsets: Array<[number, number, number, boolean]> = [
+              [-0.08, 0.14, 0.02, false],
+              [0.02, 0.2, -0.05, true],
+              [0.1, 0.12, 0.06, false],
+            ];
+            for (const [bx, bh, bz, light] of offsets) {
+              const blade = new THREE.Mesh(unitBox, light ? tuftLightMat : tuftDarkMat);
+              blade.scale.set(0.06, bh, 0.06);
+              blade.position.set(ox + bx, meta.yTop + bh / 2, oz + bz);
+              blade.castShadow = true;
+              this.terrainGroup.add(blade);
             }
-          } else if (meta.surface === 'clay_bank' && frac > 0.65) {
-            const peb = new THREE.Mesh(unitBox, frac > 0.82 ? this.mats.stone : this.mats.sandstone);
-            peb.scale.set(0.18, 0.1, 0.16);
-            peb.position.set(wx + (frac - 0.75) * 1.5, meta.yTop + 0.05, wz + (frac - 0.7) * 1.2);
+          } else if (meta.surface === 'grass' && !keepClear && frac < 0.07) {
+            const peb = new THREE.Mesh(unitBox, this.mats.stone);
+            peb.scale.set(0.15, 0.08, 0.15);
+            peb.position.set(wx + (frac - 0.035) * 4, meta.yTop + 0.04, wz - (frac - 0.03) * 3);
             peb.castShadow = true;
             this.terrainGroup.add(peb);
           }
@@ -453,12 +479,11 @@ export class VoxelScene {
     const unitBox = new THREE.BoxGeometry(1, 1, 1);
     for (const [sx, sz] of [
       [5, 8],
-      [6, 7],
-      [10, 7],
+      [10, 8],
     ]) {
       const st = new THREE.Mesh(unitBox, this.mats.stone);
-      st.scale.set(0.54, 0.22, 0.48);
-      st.position.set(sx - HALF + 0.5, 0.62, sz - HALF + 0.5);
+      st.scale.set(0.56, 0.2, 0.5);
+      st.position.set(sx - HALF + 0.5, this.tiles[sx][sz].waterLevel - 0.02, sz - HALF + 0.5);
       st.castShadow = true;
       st.receiveShadow = true;
       st.userData = { clickKind: 'natural', zone: 'river' as GatherZone };
@@ -468,10 +493,9 @@ export class VoxelScene {
 
     const reedCoords: Array<[number, number]> = [
       [2, 6],
+      [10, 6],
       [4, 10],
-      [9, 6],
-      [12, 9],
-      [13, 6],
+      [12, 10],
     ];
     for (const [rx, rz] of reedCoords) {
       const wx = rx - HALF + 0.5;
@@ -491,11 +515,11 @@ export class VoxelScene {
       }
     }
 
-    // Scattered dry sticks & mossy fallen branch on grass
+    // Tidy fallen branches on open grass (clear of all 7 stations)
     const stickPositions: Array<[number, number, number]> = [
-      [6, 4, 0.45],
-      [8, 12, -0.65],
-      [3, 11, 0.88],
+      [4, 4, 0.45],
+      [13, 13, -0.55],
+      [2, 12, 0.65],
     ];
     for (const [sx, sz, rot] of stickPositions) {
       const st = new THREE.Mesh(unitBox, this.mats.bark);
@@ -551,7 +575,7 @@ export class VoxelScene {
         for (let i = 0; i < count; i++) {
           const isSmoke = b.type === 'pit_house' || i >= 3;
           const mat = isSmoke
-            ? new THREE.MeshStandardMaterial({ color: 0xd4dae0, transparent: true, opacity: 0.65, roughness: 1 })
+            ? new THREE.MeshStandardMaterial({ color: 0xf4f7fa, transparent: true, opacity: 0.78, roughness: 1 })
             : i % 2 === 0
               ? this.mats.ember
               : this.mats.resin;
