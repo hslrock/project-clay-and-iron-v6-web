@@ -137,6 +137,85 @@ export function createInitialState(nowMs: number = Date.now()): GameState {
   };
 }
 
+/** Deterministic Stage 2 homestead preset used only by ?preset=homestead showcase links. */
+export function createShowcaseHomesteadState(nowMs: number = Date.now()): GameState {
+  const s = createInitialState(nowMs);
+  s.timeOffsetMs = 4 * MS_PER_DAY;
+  s.hearthLit = true;
+  s.hp = 100;
+  s.warmth = 94;
+  s.food = 90;
+  s.water = 92;
+
+  const completedTechs = [
+    'lithic_percussion',
+    'pyrite_fire',
+    'stone_boiling',
+    'bast_retting',
+    'compound_pitch',
+    'sand_heat_treat',
+    'wet_grinding',
+    'pit_kiln_pottery',
+    'anaerobic_pit',
+    'charcoal_clamp',
+  ];
+  for (const id of completedTechs) {
+    s.techs[id] = { progress: 100, eurekaTriggered: true, completed: true };
+  }
+  s.techs.copper_smelt = { progress: 50, eurekaTriggered: true, completed: false };
+  s.activeTechId = 'copper_smelt';
+
+  s.inventory = {
+    flint_raw: 2,
+    flint_heated: 2,
+    quartzite: 3,
+    pyrite: 1,
+    clay_fine: 3,
+    sand: 3,
+    sandstone: 1,
+    sticks: 4,
+    hardwood_log: 4,
+    bast_raw: 2,
+    bast_cordage: 3,
+    pine_resin: 2,
+    compound_pitch: 2,
+    clay_pot: 2,
+    charcoal: 4,
+    malachite: 2,
+    acorn_mush: 3,
+    flint_scraper: 1,
+    reed_basket: 1,
+    ground_stone_axe: 1,
+  };
+
+  s.buildings = [
+    { id: 'pit_house_1', type: 'pit_house', tx: 8, tz: 2 },
+    { id: 'hearth_1', type: 'hearth', tx: 8, tz: 5 },
+    { id: 'workbench_1', type: 'workbench', tx: 10, tz: 4 },
+    { id: 'pit_kiln_1', type: 'pit_kiln', tx: 12, tz: 4 },
+    { id: 'retting_pool_1', type: 'retting_pool', tx: 7, tz: 10 },
+    { id: 'root_cellar_1', type: 'root_cellar', tx: 4, tz: 13 },
+    { id: 'copper_furnace_1', type: 'copper_furnace', tx: 10, tz: 13 },
+  ];
+
+  const simNow = nowMs + s.timeOffsetMs;
+  const durationOptimalMs = 12 * MS_PER_HOUR;
+  s.retting = {
+    startedAtMs: simNow - Math.round(durationOptimalMs * (78 / 85)),
+    durationOptimalMs,
+    scraped: false,
+    sTwisted: false,
+    zPlied: false,
+  };
+  s.cellar = {
+    wallsCharred: true,
+    storedMeals: 4,
+    claySealed: true,
+  };
+
+  return s;
+}
+
 export function getSimNowMs(state: GameState, realNowMs: number = Date.now()): number {
   return realNowMs + state.timeOffsetMs;
 }

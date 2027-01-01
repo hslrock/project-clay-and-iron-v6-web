@@ -1,5 +1,5 @@
 import './styles.css';
-import { loadState } from './state/gameState';
+import { createShowcaseHomesteadState, loadState } from './state/gameState';
 import { VoxelScene } from './voxel/VoxelScene';
 import { AppUI } from './ui/AppUI';
 
@@ -10,7 +10,8 @@ if (!viewport || !hudRoot) {
   throw new Error('Missing #voxel-viewport or #hud-root mount elements');
 }
 
-const state = loadState();
+const params = new URLSearchParams(window.location.search);
+const state = params.get('preset') === 'homestead' ? createShowcaseHomesteadState() : loadState();
 let ui: AppUI | null = null;
 
 const voxel = new VoxelScene(viewport, (ev) => {
@@ -18,3 +19,11 @@ const voxel = new VoxelScene(viewport, (ev) => {
 });
 
 ui = new AppUI(hudRoot, state, voxel);
+
+const focusType = params.get('focus');
+if (focusType) {
+  const target = state.buildings.find((b) => b.type === focusType);
+  if (target) {
+    ui.handleVoxelClick({ kind: 'station', building: target });
+  }
+}

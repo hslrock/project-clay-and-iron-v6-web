@@ -5,9 +5,11 @@ import {
   addItem,
   advanceResearch,
   createInitialState,
+  createShowcaseHomesteadState,
   evaluateEurekas,
   getCharcoalStatus,
   getKilnMoisturePercent,
+  getPioneerStage,
   getRettingPercent,
   MS_PER_HOUR,
   placeBuilding,
@@ -103,5 +105,15 @@ describe('Project Clay & Iron v6.0 Core Engines', () => {
       expect(v.ko.trim().length, `Missing KO for ${k}`).toBeGreaterThan(0);
       expect(v.en.trim().length, `Missing EN for ${k}`).toBeGreaterThan(0);
     }
+  });
+
+  it('builds deterministic Stage 2 showcase homestead state with 7 stations and ~78% retting', () => {
+    const t0 = 1_700_000_000_000;
+    const s = createShowcaseHomesteadState(t0);
+    expect(getPioneerStage(s)).toBe(2);
+    expect(s.buildings.length).toBe(7);
+    const pct = getRettingPercent(s, t0);
+    expect(pct).toBeGreaterThanOrEqual(75);
+    expect(pct).toBeLessThanOrEqual(80);
   });
 });
