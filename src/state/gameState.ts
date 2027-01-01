@@ -190,12 +190,12 @@ export function createShowcaseHomesteadState(nowMs: number = Date.now()): GameSt
 
   s.buildings = [
     { id: 'pit_house_1', type: 'pit_house', tx: 8, tz: 2 },
-    { id: 'hearth_1', type: 'hearth', tx: 8, tz: 5 },
+    { id: 'hearth_1', type: 'hearth', tx: 6, tz: 5 },
     { id: 'workbench_1', type: 'workbench', tx: 10, tz: 4 },
     { id: 'pit_kiln_1', type: 'pit_kiln', tx: 12, tz: 4 },
     { id: 'retting_pool_1', type: 'retting_pool', tx: 7, tz: 10 },
     { id: 'root_cellar_1', type: 'root_cellar', tx: 4, tz: 13 },
-    { id: 'copper_furnace_1', type: 'copper_furnace', tx: 10, tz: 13 },
+    { id: 'copper_furnace_1', type: 'copper_furnace', tx: 9, tz: 14 },
   ];
 
   const simNow = nowMs + s.timeOffsetMs;
