@@ -436,7 +436,7 @@ export function createShowcaseHomesteadState(
     { id: 'pt_2', type: 'pebble_path', tx: 8, tz: 5, rot: 0 },
     { id: 'bn_1', type: 'log_bench', tx: 5, tz: 5, rot: 1 },
     { id: 'fw_1', type: 'firewood_stack', tx: 9, tz: 2, rot: 0 },
-    { id: 'fr_1', type: 'fish_rack', tx: 11, tz: 10, rot: 0 },
+    { id: 'fr_1', type: 'fish_rack', tx: 10, tz: 10, rot: 0 },
     { id: 'fl_1', type: 'wildflower_bed', tx: 6, tz: 13, rot: 0 },
     { id: 'cn_1', type: 'stone_cairn', tx: 3, tz: 10, rot: 0 },
     { id: 'tl_1', type: 'tally_monolith', tx: 11, tz: 13, rot: 0 },

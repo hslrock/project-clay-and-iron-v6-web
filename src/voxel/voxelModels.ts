@@ -361,17 +361,20 @@ export function buildMicroVoxelStation(
       g.add(glow);
     }
   } else if (type === 'log_bridge') {
-    // Cute lash-tied 3-log footbridge spanning across a river tile!
-    g.add(box(0.22, 0.16, 1.06, mats.woodEnd, -0.28, 0.12, 0));
-    g.add(box(0.22, 0.16, 1.06, mats.woodEnd, 0, 0.12, 0));
-    g.add(box(0.22, 0.16, 1.06, mats.woodEnd, 0.28, 0.12, 0));
-    g.add(box(0.9, 0.07, 0.12, mats.cordage, 0, 0.2, -0.34));
-    g.add(box(0.9, 0.07, 0.12, mats.cordage, 0, 0.2, 0.34));
-    // Cute low rope side posts
-    g.add(box(0.1, 0.4, 0.1, mats.bark, -0.44, 0.24, -0.42));
-    g.add(box(0.1, 0.4, 0.1, mats.bark, -0.44, 0.24, 0.42));
-    g.add(box(0.1, 0.4, 0.1, mats.bark, 0.44, 0.24, -0.42));
-    g.add(box(0.1, 0.4, 0.1, mats.bark, 0.44, 0.24, 0.42));
+    // Full bank-to-bank lashed 3-log footbridge spanning across all 3 river tiles!
+    g.add(box(0.24, 0.16, 3.26, mats.woodEnd, -0.28, 0.14, 0));
+    g.add(box(0.24, 0.16, 3.26, mats.woodEnd, 0, 0.14, 0));
+    g.add(box(0.24, 0.16, 3.26, mats.woodEnd, 0.28, 0.14, 0));
+    for (const lz of [-1.2, -0.4, 0.4, 1.2]) {
+      g.add(box(0.92, 0.07, 0.12, mats.cordage, 0, 0.22, lz));
+    }
+    // Cute side posts & rope handrail
+    for (const pz of [-1.35, 0, 1.35]) {
+      g.add(box(0.1, 0.46, 0.1, mats.bark, -0.44, 0.28, pz));
+      g.add(box(0.1, 0.46, 0.1, mats.bark, 0.44, 0.28, pz));
+    }
+    g.add(box(0.06, 0.06, 2.74, mats.cordage, -0.44, 0.44, 0));
+    g.add(box(0.06, 0.06, 2.74, mats.cordage, 0.44, 0.44, 0));
   } else if (type === 'pebble_path') {
     // Smooth stepping stones arranged naturally on a grass tile
     g.add(box(0.42, 0.07, 0.38, mats.stone, -0.2, 0.035, -0.18));
