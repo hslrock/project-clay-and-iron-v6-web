@@ -321,7 +321,10 @@ export function buildMicroVoxelStation(type: StationType, state: GameState, mats
     g.add(box(0.22, 0.08, 0.08, mats.stoneDark, 0.22, 0.42, 0));
     g.add(box(0.22, 0.26, 0.22, mats.terracotta, -0.68, 0.13, 0.42));
   } else if (type === 'copper_furnace') {
+    g.add(box(1.08, 0.2, 1.08, mats.stoneDark, 0, 0.1, 0));
     g.add(box(0.96, 0.86, 0.96, mats.stone, 0, 0.43, 0));
+    g.add(box(0.86, 0.1, 0.86, mats.stoneDark, 0, 0.87, 0));
+    g.add(box(0.3, 0.26, 0.08, mats.ember, 0, 0.24, 0.48));
     g.add(box(0.64, 0.18, 0.64, mats.ember, 0, 0.88, 0));
     g.add(box(0.2, 0.2, 0.2, mats.malachite, -0.14, 1.0, -0.1));
     g.add(box(0.18, 0.18, 0.18, mats.malachite, 0.16, 1.0, 0.12));

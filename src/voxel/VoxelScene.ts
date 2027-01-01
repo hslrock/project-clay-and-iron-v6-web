@@ -287,7 +287,6 @@ export class VoxelScene {
     this.waterfallParticles = [];
 
     const unitBox = new THREE.BoxGeometry(1, 1, 1);
-    const riverBedMat = new THREE.MeshStandardMaterial({ color: 0x6296ab, roughness: 0.85 });
     const tuftDarkMat = new THREE.MeshStandardMaterial({ color: season === 'winter' ? 0xd0dce5 : season === 'autumn' ? 0xb58d46 : 0x86ad4c, roughness: 0.85 });
     const tuftLightMat = new THREE.MeshStandardMaterial({ color: season === 'winter' ? 0xe5edf2 : season === 'autumn' ? 0xcba152 : 0x98bf5c, roughness: 0.85 });
 
@@ -304,67 +303,27 @@ export class VoxelScene {
         rock.receiveShadow = true;
         this.terrainGroup.add(rock);
 
-        // Middle clean stepped earth cutaway variants
+        // Middle clean stepped earth cutaway variants (lowered cleanly below riverbed under water!)
         const dirtMat = this.mats.dirtCutawayVariants[(tx * 3 + tz * 7) % this.mats.dirtCutawayVariants.length];
         const dirt = new THREE.Mesh(unitBox, dirtMat);
-        dirt.scale.set(1, 0.95, 1);
-        dirt.position.set(wx, -0.15, wz);
+        if (meta.surface === 'water' || meta.surface === 'waterfall') {
+          dirt.scale.set(1, 0.72, 1);
+          dirt.position.set(wx, -0.265, wz);
+        } else {
+          dirt.scale.set(1, 0.95, 1);
+          dirt.position.set(wx, -0.15, wz);
+        }
         dirt.receiveShadow = true;
         this.terrainGroup.add(dirt);
 
         if (meta.surface === 'water' || meta.surface === 'waterfall') {
-          // Bright clean teal-stone riverbed so translucent water glows turquoise
-          const bed = new THREE.Mesh(unitBox, riverBedMat);
-          bed.scale.set(1, 0.16, 1);
-          bed.position.set(wx, 0.16, wz);
-          bed.receiveShadow = true;
-          this.terrainGroup.add(bed);
-
           const isFall = meta.surface === 'waterfall';
-          const waterH = Math.max(0.24, meta.waterLevel - 0.16);
-          const waterMat = isFall ? this.mats.waterFoam : this.mats.water;
-
-          // Hide internal vertical faces between adjacent same-level water tiles to eliminate grid lines!
-          const nextXLower = tx < GRID - 1 && (this.tiles[tx + 1][tz].waterLevel < meta.waterLevel || (this.tiles[tx + 1][tz].surface !== 'water' && this.tiles[tx + 1][tz].surface !== 'waterfall'));
-          const matPosX = tx === GRID - 1 || nextXLower ? waterMat : this.mats.invisible;
-          const matNegX = tx === 0 ? waterMat : this.mats.invisible;
-          const matPosZ = tz === GRID - 1 ? waterMat : this.mats.invisible;
-          const matNegZ = tz === 0 ? waterMat : this.mats.invisible;
-
-          // BoxGeometry face order: [+x, -x, +y, -y, +z, -z]
-          const water = new THREE.Mesh(unitBox, [matPosX, matNegX, waterMat, this.mats.invisible, matPosZ, matNegZ]);
-          water.scale.set(1, waterH, 1);
-          water.position.set(wx, 0.16 + waterH / 2, wz);
-          water.receiveShadow = true;
-          water.userData = { clickKind: 'natural', zone: 'river' as GatherZone };
-          this.terrainGroup.add(water);
-          this.waterMeshes.push({ mesh: water, baseY: water.position.y });
-          this.tileMeshes.push(water);
-
           // Cute white sparkle cubes on clear water surface
           if (!isFall && ((tx === 3 && tz === 8) || (tx === 5 && tz === 7) || (tx === 10 && tz === 8) || (tx === 13 && tz === 9))) {
             const spk = new THREE.Mesh(unitBox, this.mats.waterFoam);
             spk.scale.set(0.14, 0.04, 0.14);
-            spk.position.set(wx + (tx % 2 === 0 ? 0.12 : -0.14), meta.waterLevel + 0.025, wz + (tz % 2 === 0 ? -0.1 : 0.1));
+            spk.position.set(wx + (tx % 2 === 0 ? 0.12 : -0.14), (tx <= 7 ? 0.68 : 0.5) + 0.02, wz + (tz % 2 === 0 ? -0.1 : 0.1));
             this.terrainGroup.add(spk);
-          }
-
-          // Waterfall cascade foam blocks & animated spray cubes
-          if (isFall) {
-            const drop = new THREE.Mesh(unitBox, this.mats.waterFoam);
-            drop.scale.set(0.24, 0.28, 1.0);
-            drop.position.set(wx + 0.44, 0.56, wz);
-            this.terrainGroup.add(drop);
-
-            for (let k = 0; k < 2; k++) {
-              const spray = new THREE.Mesh(unitBox, this.mats.waterFoam);
-              spray.scale.set(0.12, 0.12, 0.12);
-              const sx = wx + 0.56 + (k - 0.5) * 0.16;
-              const sz = wz + (k - 0.5) * 0.34;
-              spray.position.set(sx, 0.5, sz);
-              this.terrainGroup.add(spray);
-              this.waterfallParticles.push({ mesh: spray, baseX: sx, baseY: 0.5, baseZ: sz, phase: k * 2.1 + tz });
-            }
           }
         } else {
           const checker = (tx + tz) % 2;
@@ -422,6 +381,56 @@ export class VoxelScene {
           }
         }
       }
+    }
+
+    // Two unified seamless crystal-turquoise river slabs (tz = 7..9 -> Z = -1..+2, center 0.5, depth 3.0)
+    const upperBedMat = new THREE.MeshStandardMaterial({ color: 0x569eb8, roughness: 0.82 });
+    const upperBed = new THREE.Mesh(unitBox, upperBedMat);
+    upperBed.scale.set(8.0, 0.16, 3.0);
+    upperBed.position.set(-4.0, 0.18, 0.5);
+    upperBed.receiveShadow = true;
+    this.terrainGroup.add(upperBed);
+
+    const upperWater = new THREE.Mesh(unitBox, this.mats.water);
+    upperWater.scale.set(8.0, 0.42, 3.0);
+    upperWater.position.set(-4.0, 0.47, 0.5);
+    upperWater.receiveShadow = true;
+    upperWater.userData = { clickKind: 'natural', zone: 'river' as GatherZone };
+    this.terrainGroup.add(upperWater);
+    this.waterMeshes.push({ mesh: upperWater, baseY: 0.47 });
+    this.tileMeshes.push(upperWater);
+
+    const lowerBedMat = new THREE.MeshStandardMaterial({ color: 0x4d92ac, roughness: 0.82 });
+    const lowerBed = new THREE.Mesh(unitBox, lowerBedMat);
+    lowerBed.scale.set(8.0, 0.16, 3.0);
+    lowerBed.position.set(4.0, 0.18, 0.5);
+    lowerBed.receiveShadow = true;
+    this.terrainGroup.add(lowerBed);
+
+    const lowerWater = new THREE.Mesh(unitBox, this.mats.water);
+    lowerWater.scale.set(8.0, 0.24, 3.0);
+    lowerWater.position.set(4.0, 0.38, 0.5);
+    lowerWater.receiveShadow = true;
+    lowerWater.userData = { clickKind: 'natural', zone: 'river' as GatherZone };
+    this.terrainGroup.add(lowerWater);
+    this.waterMeshes.push({ mesh: lowerWater, baseY: 0.38 });
+    this.tileMeshes.push(lowerWater);
+
+    // Sleek waterfall foam crest & animated spray along the wx = 0.02 step lip
+    const crest = new THREE.Mesh(unitBox, this.mats.waterFoam);
+    crest.scale.set(0.22, 0.22, 2.98);
+    crest.position.set(0.02, 0.59, 0.5);
+    this.terrainGroup.add(crest);
+
+    for (let k = 0; k < 4; k++) {
+      const spray = new THREE.Mesh(unitBox, this.mats.waterFoam);
+      spray.scale.set(0.11, 0.11, 0.11);
+      const sx = 0.18;
+      const sy = 0.51;
+      const sz = -0.6 + k * 0.72;
+      spray.position.set(sx, sy, sz);
+      this.terrainGroup.add(spray);
+      this.waterfallParticles.push({ mesh: spray, baseX: sx, baseY: sy, baseZ: sz, phase: k * 1.45 });
     }
   }
 
@@ -483,7 +492,7 @@ export class VoxelScene {
     ]) {
       const st = new THREE.Mesh(unitBox, this.mats.stone);
       st.scale.set(0.56, 0.2, 0.5);
-      st.position.set(sx - HALF + 0.5, this.tiles[sx][sz].waterLevel - 0.02, sz - HALF + 0.5);
+      st.position.set(sx - HALF + 0.5, (sx <= 7 ? 0.68 : 0.5) - 0.04, sz - HALF + 0.5);
       st.castShadow = true;
       st.receiveShadow = true;
       st.userData = { clickKind: 'natural', zone: 'river' as GatherZone };
@@ -789,7 +798,7 @@ export class VoxelScene {
 
     // Water ripples & waterfall spray
     for (const wm of this.waterMeshes) {
-      wm.mesh.position.y = wm.baseY + Math.sin(sec * 2.4 + wm.mesh.position.x * 0.75 + wm.mesh.position.z * 0.5) * 0.022;
+      wm.mesh.position.y = wm.baseY + Math.sin(sec * 2.0) * 0.008;
     }
     for (const wp of this.waterfallParticles) {
       const t = (sec * 1.8 + wp.phase) % 1;

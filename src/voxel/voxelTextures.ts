@@ -211,10 +211,10 @@ export function createVoxelMaterialSet(season: string): VoxelMaterialSet {
     clayBankSide,
     clayBlockMats,
     pathDirt: solidMat(0xc2986b, { roughness: 0.86 }),
-    water: solidMat(isWinter ? 0xaed6ea : 0x76bad4, {
+    water: solidMat(isWinter ? 0xaed6ea : 0x64bedc, {
       transparent: true,
-      opacity: isWinter ? 0.82 : 0.68,
-      roughness: 0.14,
+      opacity: isWinter ? 0.82 : 0.66,
+      roughness: 0.12,
       metalness: 0.05,
     }),
     waterFoam: solidMat(0xeaf7fc, {
