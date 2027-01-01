@@ -80,6 +80,7 @@ export class VoxelScene {
   private rafId = 0;
   private lastFrameTime = performance.now();
   private isZoomedDetail = false;
+  private focusLookAt: THREE.Vector3 | null = null;
   private buildMode = false;
 
   constructor(container: HTMLElement, onClick: (ev: VoxelClickEvent) => void) {
@@ -170,6 +171,7 @@ export class VoxelScene {
   public focusStation(building: PlacedBuilding | null): void {
     if (!building) {
       this.isZoomedDetail = false;
+      this.focusLookAt = null;
       this.camDesiredTarget.set(0, 0.35, 0);
       this.camDesiredZoom = 1.0;
       return;
@@ -181,6 +183,7 @@ export class VoxelScene {
     // Offset slightly so the right-side dark-slate panel sits cleanly beside the zoomed 3D station!
     this.camDesiredTarget.set(wx + 1.15, ty + 0.35, wz - 0.75);
     this.camDesiredZoom = 2.35;
+    this.focusLookAt = new THREE.Vector3(wx, ty, wz);
     this.movePioneerNear(wx, wz);
   }
 
@@ -579,9 +582,26 @@ export class VoxelScene {
   }
 
   private movePioneerNear(wx: number, wz: number): void {
-    const clampedX = Math.max(-HALF + 1.5, Math.min(HALF - 1.5, wx + 0.7));
-    const clampedZ = Math.max(-HALF + 1.5, Math.min(HALF - 1.5, wz + 0.7));
-    this.pioneerTarget.set(clampedX, this.getSurfaceYAtWorld(clampedX, clampedZ), clampedZ);
+    const candidates: Array<[number, number]> = [
+      [wx - 0.9, wz + 0.85],  // screen-left (south-west)
+      [wx - 1.05, wz - 0.25], // screen-upper-left (north-west)
+      [wx + 0.85, wz - 0.9],  // screen-right (north-east)
+    ];
+    let chosenX = candidates[0][0];
+    let chosenZ = candidates[0][1];
+    for (const [cx, cz] of candidates) {
+      const clampedX = Math.max(-HALF + 1.2, Math.min(HALF - 1.2, cx));
+      const clampedZ = Math.max(-HALF + 1.2, Math.min(HALF - 1.2, cz));
+      const tx = Math.max(0, Math.min(GRID - 1, Math.floor(clampedX + HALF)));
+      const tz = Math.max(0, Math.min(GRID - 1, Math.floor(clampedZ + HALF)));
+      const surf = this.tiles[tx]?.[tz]?.surface;
+      if (surf && surf !== 'water' && surf !== 'waterfall') {
+        chosenX = clampedX;
+        chosenZ = clampedZ;
+        break;
+      }
+    }
+    this.pioneerTarget.set(chosenX, this.getSurfaceYAtWorld(chosenX, chosenZ), chosenZ);
   }
 
   private getRaycastHit(clientX: number, clientY: number): THREE.Intersection | null {
@@ -713,6 +733,13 @@ export class VoxelScene {
       }
     } else {
       this.pioneerGroup.position.set(this.pioneerPos.x, groundY + Math.sin(sec * 2.5) * 0.018, this.pioneerPos.z);
+      if (this.focusLookAt) {
+        this.pioneerYaw = Math.atan2(
+          this.focusLookAt.x - this.pioneerPos.x,
+          this.focusLookAt.z - this.pioneerPos.z
+        );
+        this.pioneerGroup.rotation.y = this.pioneerYaw;
+      }
       this.wanderTimer -= dt;
       if (this.wanderTimer <= 0 && !this.isZoomedDetail) {
         this.wanderTimer = 3.2 + Math.random() * 3.5;
